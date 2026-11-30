@@ -13,10 +13,12 @@ import { SinResultados } from "@/components/ui/Tabla";
 import { SinDatos } from "@/components/ui/SinDatos";
 import {
   getNotifications,
+  getUnreadCount,
   markAllRead,
   type FiltroNotificaciones,
 } from "@/lib/api/notifications";
-import { useApi } from "@/lib/api/useApi";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
 
 /* ---------------------------------------------------------------
    Pantalla 13: historial completo de notificaciones del estudiante.
@@ -47,31 +49,18 @@ const VACIO: Record<FiltroNotificaciones, { titulo: string; detalle: string }> =
 
 export default function TodasLasNotificaciones() {
   const [filtro, setFiltro] = useState<FiltroNotificaciones>("todas");
-  const { datos, error } = useApi(() => getNotifications(), []);
-
-  const todas = datos ?? [];
-  const sinLeer = todas.filter((n) => !n.leida).length;
-  const visibles = todas.filter(
-    (n) =>
-      filtro === "todas" ||
-      (filtro === "sin_leer" && !n.leida) ||
-      (filtro === "vencimientos" && n.tipo === "vencimiento") ||
-      (filtro === "sanciones" && n.tipo === "sancion"),
-  );
+  // El backend filtra y pagina; el contador de sin leer tambien sale de ahi.
+  const lista = useListado(["notificaciones", filtro], (cursor) => getNotifications(filtro, cursor));
+  const { error } = lista;
+  const datos = lista.items;
+  const visibles = datos ?? [];
+  const { datos: sinLeer = 0 } = useApi(["notificaciones", "sin-leer"], getUnreadCount);
 
   const opciones: Opcion<FiltroNotificaciones>[] = [
-    { id: "todas", etiqueta: "Todas", cantidad: todas.length },
+    { id: "todas", etiqueta: "Todas" },
     { id: "sin_leer", etiqueta: "Sin leer", cantidad: sinLeer },
-    {
-      id: "vencimientos",
-      etiqueta: "Vencimientos",
-      cantidad: todas.filter((n) => n.tipo === "vencimiento").length,
-    },
-    {
-      id: "sanciones",
-      etiqueta: "Sanciones",
-      cantidad: todas.filter((n) => n.tipo === "sancion").length,
-    },
+    { id: "vencimientos", etiqueta: "Vencimientos" },
+    { id: "sanciones", etiqueta: "Sanciones" },
   ];
 
   return (
@@ -99,9 +88,7 @@ export default function TodasLasNotificaciones() {
           <Card padding={false}>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-borde-suave px-5 py-3.5">
               <h2 className="text-[15px] font-semibold">
-                {todas.length}{" "}
-                {todas.length === 1 ? "notificación" : "notificaciones"} ·{" "}
-                {sinLeer} sin leer
+                {sinLeer === 1 ? "1 notificación sin leer" : `${sinLeer} notificaciones sin leer`}
               </h2>
               {sinLeer > 0 && (
                 <Boton
@@ -130,6 +117,7 @@ export default function TodasLasNotificaciones() {
                     </li>
                   ))}
                 </ul>
+                <div className="pb-4"><CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} /></div>
                 <p className="border-t border-borde-fino bg-[#FBFCFD] px-5 py-3.5 text-center text-[13px] text-apagado">
                   No hay notificaciones más antiguas
                 </p>

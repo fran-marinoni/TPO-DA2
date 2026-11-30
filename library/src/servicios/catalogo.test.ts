@@ -9,7 +9,7 @@ import { actividadReciente } from "./panel.js";
 const HOY = "2026-08-26";
 const alta: AltaLibro = {
   isbn: "9781234567897", titulo: " Nuevo ", autor: "A", editorial: "E", anio: 2024,
-  categoria: "Redes", descripcion: "d", sede: "belgrano", cantidad: 3,
+  categoria: "Redes", descripcion: "d", sede: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a02", cantidad: 3,
 };
 const rechazo = (code: string, status: number) => (e: unknown) =>
   (e as { code: string }).code === code && (e as { status: number }).status === status;
@@ -30,7 +30,7 @@ test("crearLibro genera N ejemplares disponibles en la sede y una actividad alta
   await crearLibro(repo, alta, HOY);
   const copias = await repo.ejemplares(alta.isbn);
   assert.equal(copias.length, 3);
-  assert.ok(copias.every((c) => c.estado === "disponible" && c.sede === "belgrano"));
+  assert.ok(copias.every((c) => c.estado === "disponible" && c.sede === "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a02"));
   const act = (await actividadReciente(repo)).find((a) => a.tipo === "alta_ejemplar" && a.texto.includes("Nuevo"));
   assert.equal(act?.texto, "Alta de 3 ejemplares · Nuevo — Belgrano");
 });
@@ -38,8 +38,8 @@ test("crearLibro genera N ejemplares disponibles en la sede y una actividad alta
 test("listarLibros con soloStock y sede filtra por porSede[sede] > 0", async () => {
   const repo = crearRepositorioEnMemoria(HOY);
   await crearLibro(repo, alta, HOY);
-  const libros = await listarLibros(repo, { soloStock: true, sede: "belgrano" });
-  assert.ok(libros.every((l) => l.porSede.belgrano > 0));
+  const libros = (await listarLibros(repo, { soloStock: true, sede: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a02" })).items;
+  assert.ok(libros.every((l) => (l.porSede["8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a02"] ?? 0) > 0));
   assert.ok(libros.some((l) => l.isbn === alta.isbn));
 });
 
@@ -49,7 +49,7 @@ test("marcarLeida de una notificación de otro usuario → 404 NOT_FOUND", async
   assert.ok(propia, "el seed debe traer notificaciones de u-ana");
   await assert.rejects(marcarLeida(repo, "u-otro", propia.id), rechazo("NOT_FOUND", 404));
   assert.equal((await marcarLeida(repo, "u-ana", propia.id)).leida, true);
-  assert.equal((await listarNotificaciones(repo, "u-ana", "sin_leer")).some((n) => n.id === propia.id), false);
+  assert.equal((await listarNotificaciones(repo, "u-ana", "sin_leer")).items.some((n) => n.id === propia.id), false);
 });
 
 test("crearLibro con cantidad 0 → 400 INVALID_QUANTITY", async () => {
@@ -83,7 +83,7 @@ test("CoreFalso: debitar es idempotente y caido lanza CoreNoDisponible", async (
   core.saldos.set("u-ana", 5000);
   const a = await core.debitar("u-ana", 2500, "SAN-1", "c");
   const b = await core.debitar("u-ana", 2500, "SAN-1", "c");
-  assert.equal(a.operacion, b.operacion);
+  assert.equal(a.transaccion, b.transaccion);
   assert.equal(core.saldos.get("u-ana"), 2500);
   assert.deepEqual(core.debitos, ["penalty/SAN-1"]);
   core.caido = true;

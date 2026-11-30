@@ -7,10 +7,12 @@ import { Card, StatCard } from "@/components/ui/Card";
 import { BarraFiltros, Buscador, Tabs } from "@/components/ui/Filtros";
 import { EstadoSancionPill } from "@/components/ui/StatusPill";
 import { CeldaDoble, Mono, SinResultados, TablaDatos } from "@/components/ui/Tabla";
-import { formatFecha, formatMonto } from "@/lib/domain/rules";
+import { formatFecha, formatMonto } from "@/lib/formato";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { getPenalties, type FiltroSanciones } from "@/lib/api/penalties";
-import { useApi } from "@/lib/api/useApi";
+import { getPenalties, getPenaltyStats, type FiltroSanciones } from "@/lib/api/penalties";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
+import { useBusqueda } from "@/lib/useBusqueda";
 
 /* ---------------------------------------------------------------
    Pantalla 22: sanciones y multas.
@@ -23,27 +25,16 @@ import { useApi } from "@/lib/api/useApi";
 type Estado = NonNullable<FiltroSanciones["estado"]>;
 
 export default function SancionesAdmin() {
-  const [q, setQ] = useState("");
+  const { texto: q, setTexto: setQ, consulta } = useBusqueda();
   const [estado, setEstado] = useState<Estado>("todas");
 
-  // Totales de las tarjetas: sin busqueda. Lista y pestanas: con busqueda.
-  const global = useApi(() => getPenalties(), []);
-  const busqueda = useApi(() => getPenalties({ q }), [q]);
-
-  const todas = global.datos ?? [];
-  const encontradas = busqueda.datos ?? [];
-  const cumple = (s: { estado: string }, filtro: Estado) =>
-    filtro === "todas" ||
-    (filtro === "cobradas" && s.estado === "cobrada") ||
-    (filtro === "pendientes" && s.estado === "pendiente");
-  const filtradas = encontradas.filter((s) => cumple(s, estado));
-  const contar = (filtro: Estado) => encontradas.filter((s) => cumple(s, filtro)).length;
-
-  const pendientes = todas.filter((s) => s.estado === "pendiente");
-  const aCobrar = pendientes.reduce((total, s) => total + s.monto, 0);
-  const cobrado = todas
-    .filter((s) => s.estado === "cobrada")
-    .reduce((total, s) => total + s.monto, 0);
+  // Tarjetas: totales del sistema. Pestanas: cantidades de la busqueda. Lista: la pagina
+  // del estado elegido. Todo lo cuenta y filtra el backend.
+  const global = useApi(["sanciones", "stats", ""], () => getPenaltyStats());
+  const conteo = useApi(["sanciones", "stats", consulta], () => getPenaltyStats(consulta));
+  const lista = useListado(["sanciones", { q: consulta, estado }], (cursor) => getPenalties({ q: consulta, estado }, cursor));
+  const filtradas = lista.items ?? [];
+  const totales = global.datos;
 
   return (
     <>
@@ -56,19 +47,19 @@ export default function SancionesAdmin() {
         <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3">
           <StatCard
             label="Sanciones"
-            valor={todas.length}
+            valor={totales?.todas ?? "—"}
             pie="Generadas en el sistema"
           />
           <StatCard
             label="Pendientes"
-            valor={pendientes.length}
-            pie={`${formatMonto(aCobrar)} por cobrar`}
+            valor={totales?.pendientes ?? "—"}
+            pie={`${formatMonto(totales?.montoPendiente ?? 0)} por cobrar`}
             tono="rojo"
           />
           <StatCard
             label="Cobradas"
-            valor={todas.length - pendientes.length}
-            pie={`${formatMonto(cobrado)} regularizados`}
+            valor={totales?.cobradas ?? "—"}
+            pie={`${formatMonto(totales?.montoCobrado ?? 0)} regularizados`}
             tono="verde"
           />
         </div>
@@ -88,20 +79,16 @@ export default function SancionesAdmin() {
             valor={estado}
             onChange={setEstado}
             opciones={[
-              { id: "todas", etiqueta: "Todas", cantidad: contar("todas") },
-              { id: "cobradas", etiqueta: "Cobradas", cantidad: contar("cobradas") },
-              {
-                id: "pendientes",
-                etiqueta: "Pendientes",
-                cantidad: contar("pendientes"),
-              },
+              { id: "todas", etiqueta: "Todas", cantidad: conteo.datos?.todas },
+              { id: "cobradas", etiqueta: "Cobradas", cantidad: conteo.datos?.cobradas },
+              { id: "pendientes", etiqueta: "Pendientes", cantidad: conteo.datos?.pendientes },
             ]}
           />
         </div>
 
-        {!busqueda.datos || !global.datos ? (
+        {!lista.items ? (
           <div className="mt-4">
-            <SinDatos error={busqueda.error ?? global.error} />
+            <SinDatos error={lista.error} />
           </div>
         ) : (
         <Card padding={false} className="mt-4">
@@ -124,7 +111,7 @@ export default function SancionesAdmin() {
                 clave: "id",
                 titulo: "ID",
                 ancho: "110px",
-                render: (s) => <Mono>{s.id}</Mono>,
+                render: (s) => <Mono>{s.codigo}</Mono>,
               },
               {
                 clave: "estudiante",
@@ -147,11 +134,11 @@ export default function SancionesAdmin() {
                 titulo: "Préstamo",
                 render: (s) => (
                   <BotonLink
-                    href={`/admin/prestamos?q=${s.loanId}`}
+                    href={`/admin/prestamos?q=${s.loanCodigo}`}
                     variante="texto"
                     tamano="pill"
                   >
-                    {s.loanId}
+                    {s.loanCodigo}
                   </BotonLink>
                 ),
               },
@@ -192,6 +179,7 @@ export default function SancionesAdmin() {
           />
         </Card>
         )}
+        <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
       </Contenido>
     </>
   );

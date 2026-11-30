@@ -30,6 +30,13 @@ export function Modal({
   const panel = useRef<HTMLDivElement>(null);
   const focoPrevio = useRef<HTMLElement | null>(null);
 
+  // onCerrar suele ser una funcion nueva en cada render: si fuera dependencia
+  // del efecto, cada re-render del padre devolveria el foco al panel.
+  const cerrar = useRef(onCerrar);
+  useEffect(() => {
+    cerrar.current = onCerrar;
+  });
+
   useEffect(() => {
     if (!abierto) return;
 
@@ -37,7 +44,8 @@ export function Modal({
     panel.current?.focus();
 
     const alTeclear = (evento: KeyboardEvent) => {
-      if (evento.key === "Escape") onCerrar();
+      if (evento.key === "Escape") cerrar.current();
+      if (evento.key === "Tab") atraparFoco(evento, panel.current);
     };
 
     const overflowPrevio = document.body.style.overflow;
@@ -49,7 +57,7 @@ export function Modal({
       document.body.style.overflow = overflowPrevio;
       focoPrevio.current?.focus();
     };
-  }, [abierto, onCerrar]);
+  }, [abierto]);
 
   if (!abierto) return null;
 
@@ -57,7 +65,7 @@ export function Modal({
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(16,24,40,0.45)] p-0 sm:items-center sm:p-6"
       onMouseDown={(evento) => {
-        if (evento.target === evento.currentTarget) onCerrar();
+        if (evento.target === evento.currentTarget) cerrar.current();
       }}
     >
       <div
@@ -84,4 +92,27 @@ export function Modal({
       </div>
     </div>
   );
+}
+
+const ENFOCABLES =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Tab y Shift+Tab ciclan dentro del dialogo en vez de irse a la pagina de fondo. */
+function atraparFoco(evento: KeyboardEvent, panel: HTMLElement | null) {
+  if (!panel) return;
+  const elementos = Array.from(panel.querySelectorAll<HTMLElement>(ENFOCABLES));
+  if (elementos.length === 0) {
+    evento.preventDefault();
+    return;
+  }
+  const primero = elementos[0];
+  const ultimo = elementos[elementos.length - 1];
+  const activo = document.activeElement;
+  if (evento.shiftKey && (activo === primero || activo === panel)) {
+    evento.preventDefault();
+    ultimo.focus();
+  } else if (!evento.shiftKey && activo === ultimo) {
+    evento.preventDefault();
+    primero.focus();
+  }
 }

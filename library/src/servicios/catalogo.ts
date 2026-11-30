@@ -1,5 +1,5 @@
-import type { Repositorio } from "../datos/repositorio.js";
-import { nombreSede, validarIsbn } from "../dominio/reglas.js";
+import { codigoEjemplar, ErrorDuplicado, type Pagina, type Repositorio, type Resultado } from "../datos/repositorio.js";
+import { CATEGORIAS, nombreSede, validarIsbn } from "../dominio/reglas.js";
 import type {
   Book,
   BookWithStock,
@@ -21,6 +21,7 @@ export interface FiltroCatalogo {
   /** Por defecto solo devuelve titulos activos. */
   incluirInactivos?: boolean;
   orden?: "recientes" | "titulo" | "disponibilidad";
+  conEjemplaresEn?: SedeId;
 }
 
 export interface AltaLibro {
@@ -36,21 +37,6 @@ export interface AltaLibro {
   cantidad: number;
 }
 
-const SEDES_VACIAS: Record<SedeId, number> = { monserrat: 0, belgrano: 0, pinamar: 0 };
-
-function conStock(libro: Book, ejemplares: Copy[]): BookWithStock {
-  const vigentes = ejemplares.filter((e) => e.isbn === libro.isbn && e.estado !== "baja");
-  const porSede = { ...SEDES_VACIAS };
-  for (const e of vigentes) if (e.estado === "disponible") porSede[e.sede] += 1;
-  return {
-    ...libro,
-    totales: vigentes.length,
-    disponibles: vigentes.filter((e) => e.estado === "disponible").length,
-    prestados: vigentes.filter((e) => e.estado === "prestado").length,
-    porSede,
-  };
-}
-
 const noHayLibro = () => new ErrorNegocio("NOT_FOUND", "No encontramos ese título.", 404);
 
 function validarCantidad(cantidad: number): void {
@@ -64,49 +50,25 @@ function validarCantidad(cantidad: number): void {
 
 const textoEjemplares = (n: number) => `${n} ${n === 1 ? "ejemplar" : "ejemplares"}`;
 
-export async function listarLibros(repo: Repositorio, filtro: FiltroCatalogo = {}): Promise<BookWithStock[]> {
-  const { q = "", sede = "todas", categoria, soloStock = false, incluirInactivos = false, orden = "recientes" } = filtro;
-  const texto = q.trim().toLowerCase();
-  const [libros, ejemplares] = await Promise.all([repo.libros(), repo.ejemplares()]);
-  let resultado = libros.map((l) => conStock(l, ejemplares));
-
-  if (!incluirInactivos) resultado = resultado.filter((l) => l.activo);
-  if (texto) {
-    resultado = resultado.filter(
-      (l) => l.titulo.toLowerCase().includes(texto) || l.autor.toLowerCase().includes(texto) || l.isbn.includes(texto),
-    );
-  }
-  if (categoria && categoria !== "Todas") resultado = resultado.filter((l) => l.categoria === categoria);
-  if (soloStock) resultado = resultado.filter((l) => (sede === "todas" ? l.disponibles > 0 : l.porSede[sede] > 0));
-
-  const comparadores: Record<string, (a: BookWithStock, b: BookWithStock) => number> = {
-    titulo: (a, b) => a.titulo.localeCompare(b.titulo),
-    disponibilidad: (a, b) => b.disponibles - a.disponibles,
-    recientes: (a, b) => b.anio - a.anio,
-  };
-  // desempate por ISBN: el repositorio no garantiza orden
-  const cmp = comparadores[orden] ?? comparadores.recientes;
-  return resultado.sort((a, b) => cmp(a, b) || a.isbn.localeCompare(b.isbn));
+export async function listarLibros(repo: Repositorio, filtro: FiltroCatalogo = {}, pagina: Pagina = { desde: 0, limite: 50 }): Promise<Resultado<BookWithStock>> {
+  const { sede, categoria } = filtro;
+  return repo.buscarLibros({
+    texto: filtro.q, sede: sede === "todas" ? undefined : sede, categoria: categoria === "Todas" || categoria === "todas" ? undefined : categoria,
+    soloStock: filtro.soloStock, incluirInactivos: filtro.incluirInactivos, orden: filtro.orden,
+    conEjemplaresEn: filtro.conEjemplaresEn,
+  }, pagina);
 }
 
 export async function obtenerLibro(repo: Repositorio, isbn: string): Promise<BookWithStock> {
-  const libro = await repo.libro(isbn);
+  const libro = await repo.libroConStock(isbn);
   if (!libro) throw new ErrorNegocio("NOT_FOUND", "No encontramos ese título en el catálogo.", 404);
-  return conStock(libro, await repo.ejemplares(isbn));
+  return libro;
 }
 
-/** Codigos de inventario correlativos tipo BA-032, BA-033... */
-function generarEjemplares(existentes: Copy[], isbn: string, sede: SedeId, cantidad: number): Copy[] {
-  const maximo = existentes.reduce((max, e) => {
-    const n = Number(e.codigo.replace(/\D/g, ""));
-    return Number.isFinite(n) && n > max ? n : max;
-  }, 0);
-  return Array.from({ length: cantidad }, (_, i) => ({
-    codigo: `BA-${String(maximo + i + 1).padStart(3, "0")}`,
-    isbn,
-    sede,
-    estado: "disponible" as const,
-  }));
+/** Codigos de inventario correlativos tipo BA-032, BA-033..., reservados en la secuencia de la base. */
+async function generarEjemplares(r: Repositorio, isbn: string, sede: SedeId, cantidad: number): Promise<Copy[]> {
+  const numeros = await r.reservarNumerosEjemplar(cantidad);
+  return numeros.map((n) => ({ codigo: codigoEjemplar(n), isbn, sede, estado: "disponible" as const }));
 }
 
 export async function crearLibro(repo: Repositorio, datos: AltaLibro, hoy: FechaISO): Promise<Book> {
@@ -116,9 +78,8 @@ export async function crearLibro(repo: Repositorio, datos: AltaLibro, hoy: Fecha
   const isbn = datos.isbn.replace(/[\s-]/g, "");
 
   return repo.transaccion(async (r) => {
-    if (await r.libro(isbn)) {
-      throw new ErrorNegocio("BOOK_EXISTS", "Ya existe un título con ese ISBN en el catálogo.", 409);
-    }
+    const yaExiste = () => new ErrorNegocio("BOOK_EXISTS", "Ya existe un título con ese ISBN en el catálogo.", 409);
+    if (await r.libro(isbn)) throw yaExiste();
     const libro: Book = {
       isbn,
       titulo: datos.titulo.trim(),
@@ -128,9 +89,13 @@ export async function crearLibro(repo: Repositorio, datos: AltaLibro, hoy: Fecha
       categoria: datos.categoria,
       descripcion: datos.descripcion.trim(),
       activo: true,
+      portadaUrl: null,
     };
-    await r.guardarLibro(libro);
-    await r.guardarEjemplares(generarEjemplares(await r.ejemplares(), isbn, datos.sede, datos.cantidad));
+    // Dos altas simultaneas del mismo ISBN: la PK rechaza la segunda.
+    await r.crearLibro(libro).catch((e) => {
+      throw e instanceof ErrorDuplicado ? yaExiste() : e;
+    });
+    await r.crearEjemplares(await generarEjemplares(r, isbn, datos.sede, datos.cantidad));
     await registrarActividad(
       r,
       "alta_ejemplar",
@@ -147,7 +112,7 @@ export async function editarLibro(
   cambios: Partial<Omit<Book, "isbn" | "activo">>,
 ): Promise<Book> {
   return repo.transaccion(async (r) => {
-    const existente = await r.libro(isbn);
+    const existente = await r.libro(isbn, { bloquear: true });
     if (!existente) throw noHayLibro();
     // solo campos editables, explicitos: isbn y activo de "cambios" se ignoran
     const { titulo, autor, editorial, anio, categoria, descripcion } = { ...existente, ...cambios };
@@ -160,7 +125,7 @@ export async function editarLibro(
       categoria,
       descripcion: descripcion.trim(),
     };
-    await r.guardarLibro(actualizado);
+    await r.actualizarLibro(actualizado);
     return actualizado;
   });
 }
@@ -168,7 +133,7 @@ export async function editarLibro(
 /** Baja logica y reactivacion de un titulo. */
 export async function activarLibro(repo: Repositorio, isbn: string, activo: boolean): Promise<Book> {
   return repo.transaccion(async (r) => {
-    const libro = await r.libro(isbn);
+    const libro = await r.libro(isbn, { bloquear: true });
     if (!libro) throw noHayLibro();
     if (!activo) {
       const prestados = (await r.ejemplares(isbn)).filter((e) => e.estado === "prestado").length;
@@ -181,7 +146,7 @@ export async function activarLibro(repo: Repositorio, isbn: string, activo: bool
       }
     }
     const actualizado = { ...libro, activo };
-    await r.guardarLibro(actualizado);
+    await r.actualizarLibro(actualizado);
     return actualizado;
   });
 }
@@ -202,8 +167,8 @@ export async function agregarEjemplares(
     const libro = await r.libro(isbn);
     if (!libro) throw noHayLibro();
     validarCantidad(cantidad);
-    const nuevos = generarEjemplares(await r.ejemplares(), isbn, sede, cantidad);
-    await r.guardarEjemplares(nuevos);
+    const nuevos = await generarEjemplares(r, isbn, sede, cantidad);
+    await r.crearEjemplares(nuevos);
     await registrarActividad(
       r,
       "alta_ejemplar",
@@ -222,8 +187,8 @@ export async function cambiarEstadoEjemplar(
   estado: EstadoEjemplar,
 ): Promise<Copy> {
   return repo.transaccion(async (r) => {
-    const ejemplar = (await r.ejemplares(isbn)).find((e) => e.codigo === codigo);
-    if (!ejemplar) throw new ErrorNegocio("NOT_FOUND", "No encontramos ese ejemplar.", 404);
+    const ejemplar = await r.ejemplar(codigo, { bloquear: true });
+    if (!ejemplar || ejemplar.isbn !== isbn) throw new ErrorNegocio("NOT_FOUND", "No encontramos ese ejemplar.", 404);
     if (ejemplar.estado === "prestado") {
       throw new ErrorNegocio(
         "COPY_ON_LOAN",
@@ -232,12 +197,12 @@ export async function cambiarEstadoEjemplar(
       );
     }
     const actualizado = { ...ejemplar, estado };
-    await r.guardarEjemplares([actualizado]);
+    await r.actualizarEjemplar(actualizado);
     return actualizado;
   });
 }
 
-/** Categorias presentes en el catalogo activo. */
-export async function categorias(repo: Repositorio): Promise<string[]> {
-  return [...new Set((await repo.libros()).filter((l) => l.activo).map((l) => l.categoria))];
+/** Categorias presentes en el catalogo activo, o todas las validas (para el alta). */
+export async function categorias(repo: Repositorio, todas = false): Promise<string[]> {
+  return todas ? [...CATEGORIAS] : repo.categoriasEnUso();
 }

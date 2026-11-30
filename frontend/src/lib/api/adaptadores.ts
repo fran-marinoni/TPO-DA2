@@ -1,75 +1,70 @@
-import { aISO } from "@/lib/domain/rules";
 import type {
   Activity,
   Book,
   BookWithStock,
-  Categoria,
   Copy,
   EstadoEjemplar,
   EstadoPrestamo,
-  FechaISO,
   Loan,
   LoanView,
   Notification,
   PaymentReceipt,
   Penalty,
   PenaltyView,
-  SedeId,
+  Sede,
   TipoActividad,
   TipoNotificacion,
   User,
 } from "@/lib/domain/types";
+import type { components } from "./esquema";
 
 /* ---------------------------------------------------------------
-   JSON del contrato (library/openapi.yaml) -> modelo de las pantallas.
-   Los tipos DTO se copian aca: el contrato es el JSON, no el codigo.
-   Fechas: segundos Unix a medianoche local -> "AAAA-MM-DD".
+   DTO de la API -> modelo de vista. Los DTO salen del OpenAPI
+   (esquema.d.ts), asi que un cambio de contrato rompe la compilacion
+   aca y no en una pantalla.
    --------------------------------------------------------------- */
 
-export interface BookDto {
-  isbn: string; title: string; author: string; publisher: string; year: number;
-  category: string; description: string; active: boolean;
-}
-export interface BookWithStockDto extends BookDto {
-  stock: { total: number; available: number; loaned: number; bySite: Record<SedeId, number> };
-}
-export interface CopyDto { code: string; isbn: string; siteId: SedeId; status: string }
-export interface LectorDto {
-  id: string; name: string; email: string; studentId: string; nationalId: string;
-  role: "student" | "librarian"; defaultSiteId: SedeId; initials: string; label: string;
-}
-export interface PenaltyDtoSimple {
-  id: string; loanId: string; userId: string; isbn: string; amount: number; currency: string;
-  daysLate: number; originalDueAt: number; detectedAt: number; paidAt: number | null; status: string;
-}
-export interface PenaltyDto extends PenaltyDtoSimple { book: BookDto; student: LectorDto }
-export interface LoanDtoSimple {
-  id: string; isbn: string; copyCode: string; userId: string; siteId: SedeId;
-  loanedAt: number; dueAt: number; returnedAt: number | null; renewals: number;
-  pickupCode: string; hasReservations: boolean;
-}
-export interface LoanDto extends LoanDtoSimple {
-  status: string; daysLeft: number; daysLate: number;
-  book: BookDto; student: LectorDto; penalty: PenaltyDtoSimple | null;
-}
-export interface NotificationDto {
-  id: string; type: string; title: string; body: string; createdAt: number; read: boolean;
-}
-export interface ActivityDto { id: string; type: string; text: string; createdAt: number }
-export interface ReceiptDto {
-  operationId: string; penaltyId: string; amount: number; currency: string; method: string; paidAt: number;
-}
-export interface IndicatorsDto {
-  titles: number; copies: number; available: number; loaned: number;
-  reserved: number; maintenance: number; overdue: number;
+type S = components["schemas"];
+export type BookDto = S["Book"];
+export type BookWithStockDto = S["BookWithStock"];
+export type CopyDto = S["Copy"];
+export type CopyWithBookDto = S["CopyWithBook"];
+export type LectorDto = S["Reader"];
+export type PenaltyDtoSimple = S["Penalty"];
+export type PenaltyDto = S["PenaltyView"];
+export type LoanDtoSimple = S["Loan"];
+export type LoanDto = S["LoanView"];
+export type NotificationDto = S["Notification"];
+export type ActivityDto = S["Activity"];
+export type ReceiptDto = S["PaymentReceipt"];
+export type IndicatorsDto = S["Indicators"];
+export type SiteDto = S["Site"];
+export type RulesDto = S["Rules"];
+
+/** Pagina de una lista: los items y el cursor para pedir la siguiente (null si no hay). */
+export interface Pagina<T> {
+  items: T[];
+  siguiente: string | null;
 }
 
-const aFecha = (segundos: number): FechaISO => aISO(new Date(segundos * 1000));
-const aFechaONull = (s: number | null) => (s === null ? null : aFecha(s));
-const dos = (n: number) => String(n).padStart(2, "0");
+export const aPagina = <D, T>(p: { items: D[]; nextCursor?: string | null }, a: (d: D) => T): Pagina<T> => ({
+  items: p.items.map(a),
+  siguiente: p.nextCursor ?? null,
+});
 
-const inverso = <T extends string>(tabla: Record<string, T>, valor: string, defecto: T): T =>
-  tabla[valor] ?? defecto;
+/** Dinero del contrato ("2500.00") a numero para mostrar. Los totales los suma el backend. */
+export const aMonto = (s: string): number => Number(s);
+
+/**
+ * Valor de un enum del contrato al del portal. Si llega uno que no
+ * conocemos, falla: inventar un estado ("en curso" para un vencido)
+ * es peor que mostrar el error.
+ */
+function traducir<T extends string>(tabla: Record<string, T>, valor: string, que: string): T {
+  const t = tabla[valor];
+  if (!t) throw new Error(`La API devolvió un ${que} desconocido: "${valor}".`);
+  return t;
+}
 
 export const aUsuario = (d: LectorDto): User => ({
   id: d.id,
@@ -77,11 +72,13 @@ export const aUsuario = (d: LectorDto): User => ({
   email: d.email,
   legajo: d.studentId,
   dni: d.nationalId,
-  rol: d.role === "librarian" ? "bibliotecario" : "estudiante",
+  rol: traducir({ librarian: "bibliotecario", student: "estudiante" } as const, d.role, "rol"),
   sedeDefault: d.defaultSiteId,
   iniciales: d.initials,
   etiqueta: d.label,
 });
+
+export const aSede = (d: SiteDto): Sede => ({ id: d.id, nombre: d.name, ciudad: d.city, direccion: d.address ?? undefined });
 
 export const aLibro = (d: BookDto): Book => ({
   isbn: d.isbn,
@@ -89,9 +86,10 @@ export const aLibro = (d: BookDto): Book => ({
   autor: d.author,
   editorial: d.publisher,
   anio: d.year,
-  categoria: d.category as Categoria,
+  categoria: d.category,
   descripcion: d.description,
   activo: d.active,
+  portadaUrl: d.coverUrl ?? null,
 });
 
 export const aLibroConStock = (d: BookWithStockDto): BookWithStock => ({
@@ -102,28 +100,35 @@ export const aLibroConStock = (d: BookWithStockDto): BookWithStock => ({
   porSede: d.stock.bySite,
 });
 
+const ESTADOS_EJEMPLAR = {
+  available: "disponible", loaned: "prestado", maintenance: "mantenimiento", retired: "baja",
+} as const satisfies Record<CopyDto["status"], EstadoEjemplar>;
+
 export const aEjemplar = (d: CopyDto): Copy => ({
   codigo: d.code,
   isbn: d.isbn,
   sede: d.siteId,
-  estado: inverso<EstadoEjemplar>(
-    { available: "disponible", loaned: "prestado", reserved: "reservado", maintenance: "mantenimiento", retired: "baja" },
-    d.status,
-    "baja",
-  ),
+  estado: traducir(ESTADOS_EJEMPLAR, d.status, "estado de ejemplar"),
 });
+
+export const aEjemplarConLibro = (d: CopyWithBookDto): EjemplarConLibro => ({ ...aEjemplar(d), titulo: d.book.title, libroActivo: d.book.active });
+
+/** Ejemplar con los datos de su titulo (stock por sede). */
+export type EjemplarConLibro = Copy & { titulo: string; libroActivo: boolean };
 
 export const aSancion = (d: PenaltyDtoSimple): Penalty => ({
   id: d.id,
+  codigo: d.code,
   loanId: d.loanId,
+  loanCodigo: d.loanCode,
   userId: d.userId,
   isbn: d.isbn,
-  monto: d.amount,
+  monto: aMonto(d.amount),
   diasAtraso: d.daysLate,
-  fechaLimiteOriginal: aFecha(d.originalDueAt),
-  fechaDeteccion: aFecha(d.detectedAt),
-  fechaCobro: aFechaONull(d.paidAt),
-  estado: d.status === "paid" ? "cobrada" : "pendiente",
+  fechaLimiteOriginal: d.originalDueAt,
+  fechaDeteccion: d.detectedAt,
+  fechaCobro: d.paidAt ?? null,
+  estado: traducir({ paid: "cobrada", pending: "pendiente" } as const, d.status, "estado de sanción"),
 });
 
 export const aVistaSancion = (d: PenaltyDto): PenaltyView => ({
@@ -134,67 +139,68 @@ export const aVistaSancion = (d: PenaltyDto): PenaltyView => ({
 
 export const aPrestamo = (d: LoanDtoSimple): Loan => ({
   id: d.id,
+  codigo: d.code,
   isbn: d.isbn,
   copia: d.copyCode,
   userId: d.userId,
   sede: d.siteId,
-  fechaPrestamo: aFecha(d.loanedAt),
-  fechaLimite: aFecha(d.dueAt),
-  fechaDevolucion: aFechaONull(d.returnedAt),
+  fechaPrestamo: d.loanedAt,
+  fechaLimite: d.dueAt,
+  fechaDevolucion: d.returnedAt ?? null,
   renovaciones: d.renewals,
   codigoRetiro: d.pickupCode,
-  tieneReservas: d.hasReservations,
 });
+
+const ESTADOS_PRESTAMO = {
+  active: "en_curso", dueSoon: "proximo_a_vencer", overdue: "vencido", penalized: "sancionado", returned: "devuelto",
+} as const satisfies Record<LoanDto["status"], EstadoPrestamo>;
 
 export const aVistaPrestamo = (d: LoanDto): LoanView => ({
   ...aPrestamo(d),
   libro: aLibro(d.book),
   estudiante: aUsuario(d.student),
-  estado: inverso<EstadoPrestamo>(
-    { active: "en_curso", dueSoon: "proximo_a_vencer", overdue: "vencido", penalized: "sancionado", returned: "devuelto" },
-    d.status,
-    "en_curso",
-  ),
+  estado: traducir(ESTADOS_PRESTAMO, d.status, "estado de préstamo"),
   diasRestantes: d.daysLeft,
   diasAtraso: d.daysLate,
   sancion: d.penalty ? aSancion(d.penalty) : null,
+  renovacion: { puede: d.renewal.allowed, motivo: d.renewal.reason ?? null },
+  multaPrevista: d.penaltyPreview ? aMonto(d.penaltyPreview.amount) : null,
 });
+
+const TIPOS_NOTIFICACION = {
+  penalty: "sancion", dueDate: "vencimiento", receipt: "comprobante",
+} as const satisfies Record<NotificationDto["type"], TipoNotificacion>;
 
 export const aNotificacion = (d: NotificationDto, userId: string): Notification => ({
   id: d.id,
   userId,
-  tipo: inverso<TipoNotificacion>(
-    { penalty: "sancion", dueDate: "vencimiento", receipt: "comprobante" },
-    d.type,
-    "comprobante",
-  ),
+  tipo: traducir(TIPOS_NOTIFICACION, d.type, "tipo de notificación"),
   titulo: d.title,
   cuerpo: d.body,
-  fecha: aFecha(d.createdAt),
+  fecha: d.createdAt,
   leida: d.read,
 });
 
-export const aActividad = (d: ActivityDto): Activity => {
-  const f = new Date(d.createdAt * 1000);
-  return {
-    id: d.id,
-    tipo: inverso<TipoActividad>(
-      { return: "devolucion", loan: "prestamo", penalty: "sancion", copyAdded: "alta_ejemplar" },
-      d.type,
-      "prestamo",
-    ),
-    texto: d.text,
-    fecha: aISO(f),
-    hora: `${dos(f.getHours())}:${dos(f.getMinutes())}`,
-  };
-};
+const TIPOS_ACTIVIDAD = {
+  return: "devolucion", loan: "prestamo", penalty: "sancion", copyAdded: "alta_ejemplar",
+} as const satisfies Record<ActivityDto["type"], TipoActividad>;
+
+/** createdAt viene con la zona de Buenos Aires ("2026-08-26T11:20:00-03:00"): fecha y hora salen tal cual. */
+export const aActividad = (d: ActivityDto): Activity => ({
+  id: d.id,
+  tipo: traducir(TIPOS_ACTIVIDAD, d.type, "tipo de actividad"),
+  texto: d.text,
+  fecha: d.createdAt.slice(0, 10),
+  hora: d.createdAt.slice(11, 16),
+});
 
 export const aComprobante = (d: ReceiptDto): PaymentReceipt => ({
   operacion: d.operationId,
   penaltyId: d.penaltyId,
-  monto: d.amount,
-  metodo: "saldo",
-  fecha: aFecha(d.paidAt),
+  penaltyCodigo: d.penaltyCode,
+  monto: aMonto(d.amount),
+  metodo: traducir({ institutionalBalance: "saldo" } as const, d.method, "medio de pago"),
+  fecha: d.paidAt,
 });
 
 export const aIndicadores = (d: IndicatorsDto) => ({
@@ -202,7 +208,6 @@ export const aIndicadores = (d: IndicatorsDto) => ({
   ejemplares: d.copies,
   disponibles: d.available,
   prestados: d.loaned,
-  reservados: d.reserved,
   mantenimiento: d.maintenance,
   vencidos: d.overdue,
 });

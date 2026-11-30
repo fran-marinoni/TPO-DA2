@@ -9,13 +9,9 @@ import { Aviso, Card, Dato, Datos } from "@/components/ui/Card";
 import { Mono, SinResultados } from "@/components/ui/Tabla";
 import { mensajeDeError } from "@/lib/api/errors";
 import { getPenalty, getSaldo, METODO_PAGO, payPenalty } from "@/lib/api/penalties";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 import { SinDatos } from "@/components/ui/SinDatos";
-import {
-  enDias,
-  formatFecha,
-  formatMonto,
-} from "@/lib/domain/rules";
+import { enDias, formatFecha, formatMonto } from "@/lib/formato";
 import type { PaymentReceipt, PenaltyView } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -36,8 +32,8 @@ export default function PagoDeSancion() {
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
-  const { datos: sancion, error: errorCarga, cargando } = useApi(() => getPenalty(id), [id]);
-  const { datos: saldo } = useApi(() => getSaldo(), []);
+  const { datos: sancion, error: errorCarga, cargando } = useApi(["getPenalty", id], () => getPenalty(id));
+  const { datos: saldo } = useApi(["getSaldo"], () => getSaldo());
 
   async function confirmar() {
     if (!sancion) return;
@@ -58,7 +54,7 @@ export default function PagoDeSancion() {
         migas={[
           { etiqueta: "Biblioteca" },
           { etiqueta: "Sanciones", href: "/sanciones" },
-          { etiqueta: id, href: `/sanciones/${id}` },
+          { etiqueta: sancion?.codigo ?? "Sanción", href: `/sanciones/${id}` },
           { etiqueta: comprobante ? "Comprobante" : "Pago" },
         ]}
         titulo={comprobante ? "Comprobante de pago" : "Pagar sanción"}
@@ -86,7 +82,7 @@ export default function PagoDeSancion() {
         ) : sancion.estado === "cobrada" ? (
           <Card>
             <Aviso tono="ok" titulo="Esta multa ya está paga">
-              La sanción {sancion.id} figura cobrada
+              La sanción {sancion.codigo} figura cobrada
               {sancion.fechaCobro
                 ? ` desde el ${formatFecha(sancion.fechaCobro)}`
                 : ""}
@@ -140,7 +136,7 @@ function Formulario({
       <div className="mt-5 rounded-[12px] border border-borde-suave px-4">
         <Datos>
           <Dato label="Sanción" destacado>
-            <Mono>{sancion.id}</Mono>
+            <Mono>{sancion.codigo}</Mono>
           </Dato>
           <Dato label="Libro" destacado>
             {sancion.libro.titulo}
@@ -230,7 +226,7 @@ function Comprobante({ comprobante }: { comprobante: PaymentReceipt }) {
             {METODO_PAGO.nombre}
           </Dato>
           <Dato label="Sanción" destacado>
-            <Mono>{comprobante.penaltyId}</Mono>
+            <Mono>{comprobante.penaltyCodigo}</Mono>
           </Dato>
         </Datos>
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Rol, User } from "@/lib/domain/types";
+import { clienteConsultas } from "./consultas";
 import { leerSesion, suscribirSesion } from "./http";
 
 /* ---------------------------------------------------------------
@@ -15,6 +16,9 @@ import { leerSesion, suscribirSesion } from "./http";
 export function SesionProvider({ children }: { children: React.ReactNode }) {
   const [hidratado, setHidratado] = useState(false);
   useEffect(() => setHidratado(true), []);
+  // Al entrar o salir alguien se vacia la cache de consultas: los datos de un
+  // usuario nunca se muestran al siguiente en la misma pestaña.
+  useEffect(() => suscribirSesion(() => clienteConsultas.clear()), []);
 
   if (!hidratado) return <PantallaCargando />;
   return <>{children}</>;

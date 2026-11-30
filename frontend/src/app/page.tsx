@@ -7,8 +7,8 @@ import { useUsuario } from "@/lib/api/sesion";
 /**
  * Raiz: manda a cada quien a su inicio.
  *
- * Tiene que ser client component porque la sesion de la demo vive en
- * localStorage y el servidor no la ve.
+ * Tiene que ser client component porque la sesion vive en sessionStorage
+ * y el servidor no la ve.
  */
 export default function Raiz() {
   const usuario = useUsuario();

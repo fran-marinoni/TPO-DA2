@@ -39,7 +39,7 @@ export function navDe(rol: Rol): ItemNav[] {
 
 /** Subtítulo bajo la marca en el sidebar. */
 export function subtituloMarca(rol: Rol): string {
-  return rol === "bibliotecario" ? "Biblioteca · Administración" : "Biblioteca";
+  return rol === "bibliotecario" ? "Biblioteca · Panel bibliotecario" : "Biblioteca";
 }
 
 /**

@@ -2,13 +2,23 @@
   "name": "biblioteca-uadenet",
   "version": "1.0.0",
   "private": true,
-  "workspaces": ["frontend", "library", "core", "backoffice"],
+  "workspaces": [
+    "frontend",
+    "library",
+    "core",
+    "backoffice"
+  ],
   "scripts": {
-    "dev": "concurrently -n frontend,core,library -c cyan,green,magenta \"npm run dev -w @uadenet/frontend\" \"npm run dev -w @uadenet/core\" \"npm run dev -w @uadenet/library\"",
+    "dev": "concurrently -n frontend,core,library,backoffice -c cyan,green,magenta,yellow \"npm run dev -w @uadenet/frontend\" \"npm run dev -w @uadenet/core\" \"npm run dev -w @uadenet/library\" \"npm run dev -w @uadenet/backoffice\"",
+    "build": "npm run build -w @uadenet/library && npm run build -w @uadenet/core && npm run build -w @uadenet/frontend",
+    "start": "concurrently -n frontend,core,library,backoffice -c cyan,green,magenta,yellow \"npm run start -w @uadenet/frontend\" \"npm run start -w @uadenet/core\" \"npm run start -w @uadenet/library\" \"npm run start -w @uadenet/backoffice\"",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

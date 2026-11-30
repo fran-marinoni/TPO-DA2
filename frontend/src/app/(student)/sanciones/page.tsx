@@ -8,15 +8,12 @@ import { Aviso, Card } from "@/components/ui/Card";
 import { Tabs, type Opcion } from "@/components/ui/Filtros";
 import { EstadoSancionPill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados, TablaDatos } from "@/components/ui/Tabla";
-import {
-  enDias,
-  formatFecha,
-  formatMonto,
-} from "@/lib/domain/rules";
+import { enDias, formatFecha, formatMonto } from "@/lib/formato";
 import type { PenaltyView } from "@/lib/domain/types";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { getPenalties } from "@/lib/api/penalties";
-import { useApi } from "@/lib/api/useApi";
+import { getPenalties, getPenaltyStats } from "@/lib/api/penalties";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
 
 /* ---------------------------------------------------------------
    Listado de sanciones del estudiante (item "Sanciones" del menu).
@@ -27,12 +24,6 @@ import { useApi } from "@/lib/api/useApi";
    --------------------------------------------------------------- */
 
 type Filtro = "todas" | "pendientes" | "cobradas";
-
-function cumple(sancion: PenaltyView, filtro: Filtro): boolean {
-  if (filtro === "pendientes") return sancion.estado === "pendiente";
-  if (filtro === "cobradas") return sancion.estado === "cobrada";
-  return true;
-}
 
 const VACIO: Record<Filtro, { titulo: string; detalle: string }> = {
   todas: {
@@ -52,19 +43,18 @@ const VACIO: Record<Filtro, { titulo: string; detalle: string }> = {
 export default function MisSanciones() {
   const [filtro, setFiltro] = useState<Filtro>("todas");
 
-  const { datos, error } = useApi(() => getPenalties(), []);
-  const mis = datos ?? [];
-  const visibles = mis.filter((s) => cumple(s, filtro));
-  const pendientes = mis.filter((s) => s.estado === "pendiente").length;
+  // Filtra, pagina y cuenta el backend (el estudiante ve solo lo propio).
+  const conteo = useApi(["sanciones", "stats", ""], () => getPenaltyStats());
+  const lista = useListado(["sanciones", { estado: filtro }], (cursor) => getPenalties({ estado: filtro }, cursor));
+  const { error } = lista;
+  const datos = lista.items;
+  const visibles: PenaltyView[] = datos ?? [];
+  const pendientes = conteo.datos?.pendientes ?? 0;
 
   const opciones: Opcion<Filtro>[] = [
-    { id: "todas", etiqueta: "Todas", cantidad: mis.length },
-    { id: "pendientes", etiqueta: "Pendientes", cantidad: pendientes },
-    {
-      id: "cobradas",
-      etiqueta: "Cobradas",
-      cantidad: mis.length - pendientes,
-    },
+    { id: "todas", etiqueta: "Todas", cantidad: conteo.datos?.todas },
+    { id: "pendientes", etiqueta: "Pendientes", cantidad: conteo.datos?.pendientes },
+    { id: "cobradas", etiqueta: "Cobradas", cantidad: conteo.datos?.cobradas },
   ];
 
   return (
@@ -114,7 +104,7 @@ export default function MisSanciones() {
                 {
                   clave: "id",
                   titulo: "ID",
-                  render: (s) => <Mono>{s.id}</Mono>,
+                  render: (s) => <Mono>{s.codigo}</Mono>,
                 },
                 {
                   clave: "libro",
@@ -125,7 +115,7 @@ export default function MisSanciones() {
                 {
                   clave: "prestamo",
                   titulo: "Préstamo",
-                  render: (s) => <Mono>{s.loanId}</Mono>,
+                  render: (s) => <Mono>{s.loanCodigo}</Mono>,
                 },
                 {
                   clave: "limite",
@@ -173,6 +163,7 @@ export default function MisSanciones() {
               ]}
             />
           </Card>
+          <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
         </div>
           </>
         )}

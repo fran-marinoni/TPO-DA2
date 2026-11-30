@@ -1,5 +1,6 @@
 "use client";
 
+import { useReglas } from "@/lib/referencias";
 import { useParams } from "next/navigation";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { BotonNotificaciones } from "@/components/shell/PanelNotificaciones";
@@ -7,19 +8,14 @@ import { BotonLink } from "@/components/ui/Boton";
 import { Aviso, Card, Dato, Datos } from "@/components/ui/Card";
 import { EstadoSancionPill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados } from "@/components/ui/Tabla";
-import {
-  DIAS_TOLERANCIA,
-  enDias,
-  formatFecha,
-  formatMonto,
-  nombreSede,
-} from "@/lib/domain/rules";
+import { enDias, formatFecha, formatMonto } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { PenaltyView, SedeId } from "@/lib/domain/types";
 import { SinDatos } from "@/components/ui/SinDatos";
 import { getLoan } from "@/lib/api/loans";
 import { getPenalty } from "@/lib/api/penalties";
 import { useUsuarioActual } from "@/lib/api/sesion";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 
 /* ---------------------------------------------------------------
    Pantalla 09: ficha de la sancion por devolucion tardia, con el
@@ -30,13 +26,10 @@ export default function DetalleSancion() {
   const { id } = useParams<{ id: string }>();
   const usuario = useUsuarioActual();
 
-  const { datos: sancion, error, cargando } = useApi(() => getPenalty(id), [id]);
+  const { datos: sancion, error, cargando } = useApi(["getPenalty", id], () => getPenalty(id));
   const loanId = sancion?.loanId;
   // La sede viene del prestamo; si no carga, la ficha cae en la sede del usuario.
-  const { datos: prestamo } = useApi(
-    () => (loanId ? getLoan(loanId) : Promise.resolve(null)),
-    [loanId],
-  );
+  const { datos: prestamo } = useApi(["prestamo", loanId], () => getLoan(loanId!), { activa: Boolean(loanId) });
 
   return (
     <>
@@ -44,7 +37,7 @@ export default function DetalleSancion() {
         migas={[
           { etiqueta: "Biblioteca" },
           { etiqueta: "Sanciones", href: "/sanciones" },
-          { etiqueta: id },
+          { etiqueta: sancion?.codigo ?? "Sanción" },
         ]}
         titulo="Detalle de sanción"
       >
@@ -84,6 +77,7 @@ function FichaSancion({
   sancion: PenaltyView;
   sede: SedeId;
 }) {
+  const reglas = useReglas();
   return (
     <Card padding={false} className="border-[#F0C9C9]">
       {/* Banda roja del mockup: concepto a la izquierda, monto a la derecha */}
@@ -93,7 +87,7 @@ function FichaSancion({
             Sanción por devolución tardía
           </p>
           <h2 className="serif mt-0.5 text-lg sm:text-[21px]">
-            {sancion.id} · {sancion.libro.titulo}
+            {sancion.codigo} · {sancion.libro.titulo}
           </h2>
         </div>
         <div className="text-right">
@@ -109,7 +103,7 @@ function FichaSancion({
       <div className="px-5 py-4">
         <Datos>
           <Dato label="Préstamo" destacado>
-            <Mono>{sancion.loanId}</Mono>
+            <Mono>{sancion.loanCodigo}</Mono>
           </Dato>
           <Dato label="ISBN" destacado>
             <Mono>{sancion.isbn}</Mono>
@@ -127,7 +121,7 @@ function FichaSancion({
             {sancion.fechaCobro ? formatFecha(sancion.fechaCobro) : "—"}
           </Dato>
           <Dato label="Motivo" destacado>
-            Devolución con más de {enDias(DIAS_TOLERANCIA)} de atraso
+            Devolución con más de {enDias((reglas?.diasParaSancion ?? 8) - 1)} de atraso
           </Dato>
         </Datos>
 

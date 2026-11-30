@@ -7,11 +7,13 @@ import { Card } from "@/components/ui/Card";
 import { BarraFiltros, Buscador, Tabs } from "@/components/ui/Filtros";
 import { EstadoPrestamoPill } from "@/components/ui/StatusPill";
 import { CeldaDoble, Mono, SinResultados, TablaDatos } from "@/components/ui/Tabla";
-import { detalleEstadoPrestamo, formatFecha, nombreSede } from "@/lib/domain/rules";
+import { detalleEstadoPrestamo, formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { getLoans, type FiltroPrestamos } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
-import type { LoanView } from "@/lib/domain/types";
+import { getLoans, getLoanStats, type FiltroPrestamos } from "@/lib/api/loans";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
+import { useBusqueda } from "@/lib/useBusqueda";
 
 /* ---------------------------------------------------------------
    Pantalla 20: gestion de prestamos.
@@ -23,20 +25,14 @@ import type { LoanView } from "@/lib/domain/types";
 type Estado = NonNullable<FiltroPrestamos["estado"]>;
 
 export default function PrestamosAdmin() {
-  const [q, setQ] = useState("");
+  const { texto: q, setTexto: setQ, consulta } = useBusqueda();
   const [estado, setEstado] = useState<Estado>("activos");
 
-  // Se pide la busqueda completa y las pestanas se resuelven aca, asi los
-  // contadores de todas salen de una sola respuesta.
-  const { datos, error } = useApi(() => getLoans({ q }), [q]);
-  const cumple = (p: LoanView, filtro: Estado) =>
-    filtro === "todos" ||
-    (filtro === "activos" && !p.fechaDevolucion) ||
-    (filtro === "vencidos" && !p.fechaDevolucion && p.diasAtraso > 0) ||
-    (filtro === "devueltos" && p.fechaDevolucion !== null);
-  const todos = datos ?? [];
-  const filtrados = todos.filter((p) => cumple(p, estado));
-  const contar = (filtro: Estado) => todos.filter((p) => cumple(p, filtro)).length;
+  // El backend filtra por estado (una sola definicion de "vencido") y cuenta para las pestanas.
+  const conteo = useApi(["prestamos", "stats", { q: consulta }], () => getLoanStats({ q: consulta }));
+  const lista = useListado(["prestamos", { q: consulta, estado }], (cursor) => getLoans({ q: consulta, estado }, cursor));
+  const filtrados = lista.items ?? [];
+  const contar = (filtro: Estado) => conteo.datos?.[filtro];
 
   return (
     <>
@@ -67,9 +63,9 @@ export default function PrestamosAdmin() {
           />
         </div>
 
-        {!datos ? (
+        {!lista.items ? (
           <div className="mt-4">
-            <SinDatos error={error} />
+            <SinDatos error={lista.error} />
           </div>
         ) : (
         <Card padding={false} className="mt-4">
@@ -92,7 +88,7 @@ export default function PrestamosAdmin() {
                 clave: "id",
                 titulo: "ID",
                 ancho: "110px",
-                render: (p) => <Mono>{p.id}</Mono>,
+                render: (p) => <Mono>{p.codigo}</Mono>,
               },
               {
                 clave: "estudiante",
@@ -149,7 +145,7 @@ export default function PrestamosAdmin() {
                     </span>
                   ) : (
                     <BotonLink
-                      href={`/admin/devolucion?q=${p.id}`}
+                      href={`/admin/devolucion?q=${p.codigo}`}
                       tamano="pill"
                       variante="avanzar"
                     >
@@ -161,6 +157,7 @@ export default function PrestamosAdmin() {
           />
         </Card>
         )}
+        <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
       </Contenido>
     </>
   );

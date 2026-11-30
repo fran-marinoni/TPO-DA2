@@ -1,467 +1,4528 @@
+# Swagger de uso interno de la Biblioteca: la API que consume el frontend.
+# Se sirve en /docs. El de integraciones está en openapi-integraciones.yaml (/docs/integraciones).
 openapi: 3.0.3
 info:
-  title: UADEnet Biblioteca API
-  version: 1.0.0
-  description: >
-    Modulo Biblioteca. Se accede a traves del Gateway, que agrega X-Gateway-Key, X-User-Id,
-    X-User-Roles (student | librarian), X-User-Permissions y X-Correlation-Id.
-    Las fechas son segundos Unix (medianoche local si no tienen hora).
+  title: UADEnet Biblioteca · API interna
+  version: 2.0.0
+  description: |
+    API del módulo **Biblioteca** de UADEnet (Grupo 3). Es la que consume el frontend de la Biblioteca
+    (portal del estudiante y panel bibliotecario). Lo que se integra con otros módulos está en el Swagger de
+    **integraciones** (`/docs/integraciones`).
+
+    ## Cómo se llama
+    - **Desde el frontend:** siempre por el **Gateway del CORE** (`<core>/api/v1/library/...`) con el JWT de la persona
+      (`Authorization: Bearer`).
+    - **Gateway del CORE real:** reescribe el path a `/api/v1/*` y reenvía el JWT. La Biblioteca **valida el JWT localmente**
+      con el JWKS del CORE (firma RS256, `iss`, `aud = uadenet`, vencimiento) y toma la identidad de `sub` y `roles`
+      (`STUDENT`, `LIBRARIAN`). Si viene `X-User-Id`, tiene que coincidir con `sub`. Además se valida **`X-Core-Signature`**:
+      HMAC-SHA256 (hex) con el secreto del Gateway de `MÉTODO
+    ruta completa sin query
+    sub
+    X-Correlation-Id
+    X-Core-Timestamp`,
+      con `X-Core-Timestamp` a menos de 5 minutos (401 `INVALID_GATEWAY_SIGNATURE` si no cumple).
+    - **Gateway del CORE simulado** (desarrollo y demo): reenvía el path completo con `X-Gateway-Key`, `X-User-Id` y `X-User-Roles`.
+    - La API responde igual en `/api/v1/library/*` y en `/api/v1/*`. Los headers de identidad solos nunca alcanzan (401).
+
+    ## Roles
+    | Rol del Gateway | Rol en la Biblioteca | Qué puede |
+    |---|---|---|
+    | `student` | Estudiante | Catálogo, pedir y renovar préstamos, ver y pagar **sus** sanciones, sus avisos |
+    | `librarian` | Bibliotecario | Catálogo y stock, todos los préstamos y sanciones, devolución física, panel bibliotecario |
+
+    Cada operación indica el rol en **Rol** (y en `x-roles`). Un estudiante que pide un préstamo o sanción ajeno recibe `404`.
+
+    ## Convenciones
+    - JSON en camelCase. Días calendario ISO 8601 (`2026-08-26`, "hoy" es el día en Buenos Aires); instantes con zona.
+    - Dinero: string con dos decimales y moneda aparte (`"amount": "2500.00"`, `"currency": "ARS"`).
+    - Listas paginadas: `?limit=20&cursor=<nextCursor>` → `{ "items": [], "nextCursor": null }` (máximo 100).
+    - Préstamos y sanciones se identifican con UUID (`id`); `code` (`PRE-1009`, `SAN-00031`) es solo para personas.
+    - Sedes: `siteId` (UUID) del Backoffice.
+
+    ## Errores
+    `application/problem+json` con `code` estable (para programar) y `detail` (para mostrar):
+
+    | HTTP | Códigos |
+    |---|---|
+    | 400 | `VALIDATION_ERROR`, `INVALID_ISBN`, `INVALID_QUANTITY` |
+    | 401 | `GATEWAY_REQUIRED` (no vino del Gateway), `UNAUTHENTICATED` (sin identidad, o JWT inválido o vencido), `INVALID_GATEWAY_SIGNATURE` |
+    | 403 | `FORBIDDEN` (el rol no alcanza) |
+    | 404 | `NOT_FOUND` |
+    | 409 | `BOOK_EXISTS`, `COPIES_ON_LOAN`, `COPY_ON_LOAN`, `NO_COPIES`, `LOAN_EXISTS`, `SANCTION_PENDING`, `BOOK_INACTIVE`, `ALREADY_RETURNED`, `RENEWAL_LIMIT`, `RENEWAL_NOT_ALLOWED`, `ALREADY_PAID`, `WALLET_NOT_FOUND`, `CONFLICT` |
+    | 413 / 415 | `COVER_TOO_LARGE`, `PAYLOAD_TOO_LARGE` / `COVER_INVALID_TYPE` |
+    | 422 | `INSUFFICIENT_FUNDS` (el CORE rechazó el débito por saldo) |
+    | 500 / 503 | `INTERNAL_ERROR` / `CORE_UNAVAILABLE` |
+
+    ## Reglas de negocio
+    Préstamo de 14 días · renovación de 3 días, hasta 2 veces · "próximo a vencer" con 3 días o menos ·
+    sanción desde el día 8 de atraso · multa = base + diaria × (días de atraso − 7), tarifa del Backoffice por sede ·
+    con una multa pendiente no se pueden pedir ni renovar préstamos.
+  contact:
+    name: Grupo 3 · Desarrollo de Aplicaciones II (UADE)
+  license:
+    name: Uso académico — UADE DEA II 2026
 servers:
-  - url: /api/v1/library
+- url: http://localhost:4000/api/v1/library
+  description: Por el Gateway del CORE (local, `npm run dev`)
+- url: https://asignia.app/uade-net/core/api/v1/library
+  description: Por el Gateway del CORE (demo publicada)
+- url: https://asignia.app/uade-net/biblioteca-api/api/v1
+  description: Backend de la Biblioteca, como lo llama el Gateway del CORE real (LIBRARY_SERVICE_URL; requiere JWT)
+- url: http://127.0.0.1:4001/api/v1/library
+  description: Directo a la Biblioteca (red interna; requiere las cabeceras del Gateway)
 security:
-  - gatewayKey: []
-    userId: []
-    userRoles: []
+- jwtPersona: []
+- gatewayKey: []
+  userId: []
+  userRoles: []
 components:
   securitySchemes:
-    gatewayKey: { type: apiKey, in: header, name: X-Gateway-Key }
-    userId: { type: apiKey, in: header, name: X-User-Id }
-    userRoles: { type: apiKey, in: header, name: X-User-Roles }
+    jwtPersona:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de la persona que emite el CORE en `POST /api/v1/auth/login` (RS256, `aud = uadenet`). La Biblioteca lo valida
+        con el JWKS del CORE.
+    gatewayKey:
+      type: apiKey
+      in: header
+      name: X-Gateway-Key
+      description: Clave que agrega el Gateway. Solo para llamadas directas.
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Id de la persona verificada por el Gateway.
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: '`student` o `librarian` (lista separada por comas).'
   parameters:
-    isbn: { name: isbn, in: path, required: true, schema: { type: string } }
-    id: { name: id, in: path, required: true, schema: { type: string } }
-    siteIdQuery: { name: siteId, in: query, schema: { $ref: '#/components/schemas/SiteId' } }
-    q: { name: q, in: query, schema: { type: string } }
-  responses:
-    Error:
-      description: Error de negocio, validacion o autorizacion
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+    isbn:
+      name: isbn
+      in: path
+      required: true
+      description: ISBN-10 o ISBN-13 (con o sin guiones)
+      schema:
+        type: string
+    id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    siteIdQuery:
+      name: siteId
+      in: query
+      schema:
+        $ref: '#/components/schemas/SiteId'
+    q:
+      name: q
+      in: query
+      schema:
+        type: string
+        maxLength: 100
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    cursor:
+      name: cursor
+      in: query
+      description: Valor de `nextCursor` de la página anterior
+      schema:
+        type: string
+    correlationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Id para seguir el pedido en los logs. Si no viene, lo genera el Gateway; la Biblioteca lo propaga al CORE y al Backoffice.
   schemas:
-    Error:
+    Problem:
       type: object
-      required: [code, message]
+      required:
+      - type
+      - title
+      - status
+      - code
+      - detail
       properties:
-        code: { type: string, example: NOT_FOUND }
-        message: { type: string }
-    SiteId: { type: string, enum: [monserrat, belgrano, pinamar] }
+        type:
+          type: string
+          example: https://uadenet.local/errors/not-found
+        title:
+          type: string
+          example: Not Found
+        status:
+          type: integer
+          example: 404
+        code:
+          type: string
+          example: NOT_FOUND
+        detail:
+          type: string
+          example: No encontramos ese préstamo.
+        instance:
+          type: string
+        correlationId:
+          type: string
+    Date:
+      type: string
+      format: date
+      example: '2026-08-26'
+    Money:
+      type: string
+      pattern: ^\d+\.\d{2}$
+      example: '2500.00'
+    SiteId:
+      type: string
+      format: uuid
+      description: siteId del Backoffice (GET /internal/v1/sites). Las sedes no se fijan en la Biblioteca.
+      example: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
     Category:
       type: string
-      enum: [Programación, Arquitectura, Bases de datos, Sistemas, UX, Redes, Algoritmos]
-    Unix: { type: integer, description: Segundos Unix }
+      enum:
+      - Programación
+      - Arquitectura
+      - Bases de datos
+      - Sistemas
+      - UX
+      - Redes
+      - Algoritmos
     Book:
       type: object
+      required:
+      - isbn
+      - title
+      - author
+      - publisher
+      - year
+      - category
+      - description
+      - active
+      - coverUrl
       properties:
-        isbn: { type: string }
-        title: { type: string }
-        author: { type: string }
-        publisher: { type: string }
-        year: { type: integer }
-        category: { $ref: '#/components/schemas/Category' }
-        description: { type: string }
-        active: { type: boolean }
+        isbn:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        publisher:
+          type: string
+        year:
+          type: integer
+        category:
+          $ref: '#/components/schemas/Category'
+        description:
+          type: string
+        active:
+          type: boolean
+        coverUrl:
+          type: string
+          nullable: true
+          description: URL externa (https://...) o /covers/{archivo} relativo a esta API; null si el título no tiene
     BookWithStock:
       allOf:
-        - $ref: '#/components/schemas/Book'
-        - type: object
-          properties:
-            stock:
-              type: object
-              properties:
-                total: { type: integer }
-                available: { type: integer }
-                loaned: { type: integer }
-                bySite:
-                  type: object
-                  properties:
-                    monserrat: { type: integer }
-                    belgrano: { type: integer }
-                    pinamar: { type: integer }
+      - $ref: '#/components/schemas/Book'
+      - type: object
+        required:
+        - stock
+        properties:
+          stock:
+            type: object
+            required:
+            - total
+            - available
+            - loaned
+            - bySite
+            properties:
+              total:
+                type: integer
+              available:
+                type: integer
+              loaned:
+                type: integer
+              bySite:
+                type: object
+                description: Ejemplares disponibles por sede
+                additionalProperties:
+                  type: integer
     BookInput:
       type: object
-      required: [title, author, publisher, year, category, description]
+      required:
+      - title
+      - author
+      - publisher
+      - year
+      - category
+      - description
       properties:
-        title: { type: string }
-        author: { type: string }
-        publisher: { type: string }
-        year: { type: integer }
-        category: { $ref: '#/components/schemas/Category' }
-        description: { type: string }
+        title:
+          type: string
+          maxLength: 255
+        author:
+          type: string
+          maxLength: 255
+        publisher:
+          type: string
+          maxLength: 255
+        year:
+          type: integer
+          minimum: 1450
+        category:
+          $ref: '#/components/schemas/Category'
+        description:
+          type: string
+          maxLength: 5000
     BookCreate:
       allOf:
-        - $ref: '#/components/schemas/BookInput'
-        - type: object
-          required: [isbn, siteId, quantity]
-          properties:
-            isbn: { type: string }
-            siteId: { $ref: '#/components/schemas/SiteId' }
-            quantity: { type: integer, minimum: 1 }
+      - $ref: '#/components/schemas/BookInput'
+      - type: object
+        required:
+        - isbn
+        - siteId
+        - quantity
+        properties:
+          isbn:
+            type: string
+            description: ISBN-10 o ISBN-13 con dígito verificador válido
+          siteId:
+            $ref: '#/components/schemas/SiteId'
+          quantity:
+            type: integer
+            minimum: 1
+            maximum: 50
     Copy:
       type: object
+      required:
+      - code
+      - isbn
+      - siteId
+      - status
       properties:
-        code: { type: string }
-        isbn: { type: string }
-        siteId: { $ref: '#/components/schemas/SiteId' }
-        status: { type: string, enum: [available, loaned, reserved, maintenance, retired] }
+        code:
+          type: string
+          example: BA-014
+        isbn:
+          type: string
+        siteId:
+          $ref: '#/components/schemas/SiteId'
+        status:
+          type: string
+          enum:
+          - available
+          - loaned
+          - maintenance
+          - retired
+    CopyWithBook:
+      allOf:
+      - $ref: '#/components/schemas/Copy'
+      - type: object
+        required:
+        - book
+        properties:
+          book:
+            type: object
+            required:
+            - isbn
+            - title
+            - active
+            properties:
+              isbn:
+                type: string
+              title:
+                type: string
+              active:
+                type: boolean
     Reader:
       type: object
+      required:
+      - id
+      - name
+      - email
+      - studentId
+      - nationalId
+      - role
+      - defaultSiteId
+      - initials
+      - label
       properties:
-        id: { type: string }
-        name: { type: string }
-        email: { type: string }
-        studentId: { type: string }
-        nationalId: { type: string }
-        role: { type: string, enum: [student, librarian] }
-        defaultSiteId: { $ref: '#/components/schemas/SiteId' }
-        initials: { type: string }
-        label: { type: string }
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        studentId:
+          type: string
+        nationalId:
+          type: string
+        role:
+          type: string
+          enum:
+          - student
+          - librarian
+        defaultSiteId:
+          $ref: '#/components/schemas/SiteId'
+        initials:
+          type: string
+        label:
+          type: string
     Site:
       type: object
+      description: Sede del Backoffice (copia local que la Biblioteca refresca cada 10 minutos).
+      required:
+      - id
+      - code
+      - name
+      - city
+      - address
+      - active
       properties:
-        id: { $ref: '#/components/schemas/SiteId' }
-        name: { type: string }
-        city: { type: string }
-        address: { type: string, nullable: true }
+        id:
+          $ref: '#/components/schemas/SiteId'
+        code:
+          type: string
+          example: MON
+        name:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+          nullable: true
+        active:
+          type: boolean
+          description: false = dada de baja en el Backoffice (solo con ?all=true)
     Location:
       type: object
+      required:
+      - locationId
+      - siteId
+      - name
+      - capacity
+      - status
       properties:
-        locationId: { type: string }
-        siteId: { $ref: '#/components/schemas/SiteId' }
-        name: { type: string }
-        capacity: { type: integer }
-        status: { type: string }
+        locationId:
+          type: string
+        siteId:
+          $ref: '#/components/schemas/SiteId'
+        name:
+          type: string
+        capacity:
+          type: integer
+        status:
+          type: string
     Loan:
       type: object
+      required:
+      - id
+      - code
+      - isbn
+      - copyCode
+      - userId
+      - siteId
+      - loanedAt
+      - dueAt
+      - returnedAt
+      - renewals
+      - pickupCode
       properties:
-        id: { type: string, example: PRE-1003 }
-        isbn: { type: string }
-        copyCode: { type: string }
-        userId: { type: string }
-        siteId: { $ref: '#/components/schemas/SiteId' }
-        loanedAt: { $ref: '#/components/schemas/Unix' }
-        dueAt: { $ref: '#/components/schemas/Unix' }
-        returnedAt: { allOf: [{ $ref: '#/components/schemas/Unix' }], nullable: true }
-        renewals: { type: integer }
-        pickupCode: { type: string }
-        hasReservations: { type: boolean }
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: PRE-1003
+        isbn:
+          type: string
+        copyCode:
+          type: string
+        userId:
+          type: string
+        siteId:
+          $ref: '#/components/schemas/SiteId'
+        loanedAt:
+          $ref: '#/components/schemas/Date'
+        dueAt:
+          $ref: '#/components/schemas/Date'
+        returnedAt:
+          type: string
+          format: date
+          nullable: true
+          example: '2026-08-26'
+        renewals:
+          type: integer
+        pickupCode:
+          type: string
     LoanView:
       allOf:
-        - $ref: '#/components/schemas/Loan'
-        - type: object
-          properties:
-            status: { type: string, enum: [active, dueSoon, overdue, penalized, returned] }
-            daysLeft: { type: integer }
-            daysLate: { type: integer }
-            book: { $ref: '#/components/schemas/Book' }
-            student: { $ref: '#/components/schemas/Reader' }
-            penalty: { allOf: [{ $ref: '#/components/schemas/Penalty' }], nullable: true }
+      - $ref: '#/components/schemas/Loan'
+      - type: object
+        required:
+        - status
+        - daysLeft
+        - daysLate
+        - book
+        - student
+        - penalty
+        - renewal
+        - penaltyPreview
+        properties:
+          status:
+            type: string
+            enum:
+            - active
+            - dueSoon
+            - overdue
+            - penalized
+            - returned
+          daysLeft:
+            type: integer
+          daysLate:
+            type: integer
+          book:
+            $ref: '#/components/schemas/Book'
+          student:
+            $ref: '#/components/schemas/Reader'
+          penalty:
+            allOf:
+            - $ref: '#/components/schemas/Penalty'
+            nullable: true
+            type: object
+          renewal:
+            type: object
+            required:
+            - allowed
+            - reason
+            properties:
+              allowed:
+                type: boolean
+              reason:
+                type: string
+                nullable: true
+                description: Por qué no se puede renovar (para mostrar)
+          penaltyPreview:
+            type: object
+            nullable: true
+            description: Multa que se generaría si se devuelve hoy (préstamo abierto, sin sanción y con 8 o más días de atraso)
+            required:
+            - amount
+            - currency
+            properties:
+              amount:
+                $ref: '#/components/schemas/Money'
+              currency:
+                type: string
+                enum:
+                - ARS
     Penalty:
       type: object
+      required:
+      - id
+      - code
+      - loanId
+      - loanCode
+      - userId
+      - isbn
+      - amount
+      - currency
+      - daysLate
+      - originalDueAt
+      - detectedAt
+      - paidAt
+      - status
       properties:
-        id: { type: string, example: SAN-00031 }
-        loanId: { type: string }
-        userId: { type: string }
-        isbn: { type: string }
-        amount: { type: number }
-        currency: { type: string, enum: [ARS] }
-        daysLate: { type: integer }
-        originalDueAt: { $ref: '#/components/schemas/Unix' }
-        detectedAt: { $ref: '#/components/schemas/Unix' }
-        paidAt: { allOf: [{ $ref: '#/components/schemas/Unix' }], nullable: true }
-        status: { type: string, enum: [pending, paid] }
+        id:
+          type: string
+          format: uuid
+          description: Identificador (rutas y externalReference del cobro)
+        code:
+          type: string
+          example: SAN-00031
+        loanId:
+          type: string
+          format: uuid
+        loanCode:
+          type: string
+          example: PRE-1001
+        userId:
+          type: string
+        isbn:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+          enum:
+          - ARS
+        daysLate:
+          type: integer
+        originalDueAt:
+          $ref: '#/components/schemas/Date'
+        detectedAt:
+          $ref: '#/components/schemas/Date'
+        paidAt:
+          type: string
+          format: date
+          nullable: true
+          example: '2026-08-26'
+        status:
+          type: string
+          enum:
+          - pending
+          - paid
     PenaltyView:
       allOf:
-        - $ref: '#/components/schemas/Penalty'
-        - type: object
-          properties:
-            book: { $ref: '#/components/schemas/Book' }
-            student: { $ref: '#/components/schemas/Reader' }
+      - $ref: '#/components/schemas/Penalty'
+      - type: object
+        required:
+        - book
+        - student
+        properties:
+          book:
+            $ref: '#/components/schemas/Book'
+          student:
+            $ref: '#/components/schemas/Reader'
     Notification:
       type: object
+      required:
+      - id
+      - type
+      - title
+      - body
+      - createdAt
+      - read
       properties:
-        id: { type: string }
-        type: { type: string, enum: [penalty, dueDate, receipt] }
-        title: { type: string }
-        body: { type: string }
-        createdAt: { $ref: '#/components/schemas/Unix' }
-        read: { type: boolean }
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - penalty
+          - dueDate
+          - receipt
+        title:
+          type: string
+        body:
+          type: string
+        createdAt:
+          $ref: '#/components/schemas/Date'
+        read:
+          type: boolean
     Activity:
       type: object
+      required:
+      - id
+      - type
+      - text
+      - createdAt
       properties:
-        id: { type: string }
-        type: { type: string, enum: [return, loan, penalty, copyAdded] }
-        text: { type: string }
-        createdAt: { $ref: '#/components/schemas/Unix' }
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - return
+          - loan
+          - penalty
+          - copyAdded
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-08-26T11:20:00-03:00'
     PaymentReceipt:
       type: object
+      required:
+      - operationId
+      - penaltyId
+      - penaltyCode
+      - amount
+      - currency
+      - method
+      - paidAt
       properties:
-        operationId: { type: string }
-        penaltyId: { type: string }
-        amount: { type: number }
-        currency: { type: string }
-        method: { type: string, enum: [institutionalBalance] }
-        paidAt: { $ref: '#/components/schemas/Unix' }
+        operationId:
+          type: string
+        penaltyId:
+          type: string
+          format: uuid
+        penaltyCode:
+          type: string
+          example: SAN-00031
+        amount:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+        method:
+          type: string
+          enum:
+          - institutionalBalance
+        paidAt:
+          $ref: '#/components/schemas/Date'
     Indicators:
       type: object
+      required:
+      - titles
+      - copies
+      - available
+      - loaned
+      - maintenance
+      - overdue
       properties:
-        titles: { type: integer }
-        copies: { type: integer }
-        available: { type: integer }
-        loaned: { type: integer }
-        reserved: { type: integer }
-        maintenance: { type: integer }
-        overdue: { type: integer }
+        titles:
+          type: integer
+        copies:
+          type: integer
+        available:
+          type: integer
+        loaned:
+          type: integer
+        maintenance:
+          type: integer
+        overdue:
+          type: integer
+    Rules:
+      type: object
+      required:
+      - today
+      - timeZone
+      - loanDays
+      - renewalDays
+      - maxRenewals
+      - penaltyAfterDaysLate
+      - dueSoonDays
+      - lateFee
+      properties:
+        today:
+          $ref: '#/components/schemas/Date'
+        timeZone:
+          type: string
+          example: America/Argentina/Buenos_Aires
+        loanDays:
+          type: integer
+          example: 14
+        renewalDays:
+          type: integer
+          example: 3
+        maxRenewals:
+          type: integer
+          example: 2
+        penaltyAfterDaysLate:
+          type: integer
+          example: 8
+        dueSoonDays:
+          type: integer
+          example: 3
+        lateFee:
+          $ref: '#/components/schemas/LateFee'
+    LateFee:
+      type: object
+      description: 'Tarifa de la multa (Backoffice): multa = baseAmount + dailyAmount × (días de atraso − graceDays), solo si el atraso
+        supera graceDays.'
+      required:
+      - baseAmount
+      - dailyAmount
+      - graceDays
+      - currency
+      properties:
+        baseAmount:
+          $ref: '#/components/schemas/Money'
+        dailyAmount:
+          $ref: '#/components/schemas/Money'
+        graceDays:
+          type: integer
+          example: 7
+        currency:
+          type: string
+          enum:
+          - ARS
+    LoanStats:
+      type: object
+      required:
+      - active
+      - overdue
+      - returned
+      - all
+      properties:
+        active:
+          type: integer
+        overdue:
+          type: integer
+        returned:
+          type: integer
+        all:
+          type: integer
+    PenaltyStats:
+      type: object
+      required:
+      - all
+      - pending
+      - paid
+      - pendingAmount
+      - paidAmount
+      - currency
+      properties:
+        all:
+          type: integer
+        pending:
+          type: integer
+        paid:
+          type: integer
+        pendingAmount:
+          $ref: '#/components/schemas/Money'
+        paidAmount:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+    BookPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookWithStock'
+        nextCursor:
+          type: string
+          nullable: true
+    CopyPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CopyWithBook'
+        nextCursor:
+          type: string
+          nullable: true
+    LoanPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LoanView'
+        nextCursor:
+          type: string
+          nullable: true
+    PenaltyPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PenaltyView'
+        nextCursor:
+          type: string
+          nullable: true
+    NotificationPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        nextCursor:
+          type: string
+          nullable: true
 paths:
   /books:
     get:
-      summary: Catalogo con stock (estudiante, bibliotecario)
+      summary: Catálogo con stock por sede
       parameters:
-        - $ref: '#/components/parameters/q'
-        - $ref: '#/components/parameters/siteIdQuery'
-        - { name: category, in: query, schema: { type: string } }
-        - { name: inStock, in: query, schema: { type: boolean } }
-        - { name: includeInactive, in: query, schema: { type: boolean } }
-        - { name: sort, in: query, schema: { type: string, enum: [recent, title, availability] } }
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/siteIdQuery'
+      - name: category
+        in: query
+        schema:
+          type: string
+      - name: inStock
+        in: query
+        description: Solo con ejemplares disponibles (en siteId si se indica)
+        schema:
+          type: boolean
+      - name: includeInactive
+        in: query
+        schema:
+          type: boolean
+      - name: withCopiesAt
+        in: query
+        description: Solo títulos con algún ejemplar en esa sede
+        schema:
+          $ref: '#/components/schemas/SiteId'
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - recent
+          - title
+          - availability
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
       responses:
         '200':
-          description: Libros
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/BookWithStock' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Página de títulos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Catálogo
+      operationId: listarLibros
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Catálogo paginado con disponibles por sede. El estudiante solo ve títulos activos; el bibliotecario puede incluir los dados de baja con `includeInactive=true`.
     post:
-      summary: Alta de titulo con ejemplares (bibliotecario)
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/BookCreate' } } }
-      responses:
-        '201':
-          description: Titulo creado
-          content: { application/json: { schema: { $ref: '#/components/schemas/BookWithStock' } } }
-        default: { $ref: '#/components/responses/Error' }
-  /books/{isbn}:
-    parameters: [{ $ref: '#/components/parameters/isbn' }]
-    get:
-      summary: Detalle de un titulo (estudiante, bibliotecario)
-      responses:
-        '200':
-          description: Libro
-          content: { application/json: { schema: { $ref: '#/components/schemas/BookWithStock' } } }
-        default: { $ref: '#/components/responses/Error' }
-    put:
-      summary: Editar un titulo (bibliotecario)
-      requestBody:
-        required: true
-        content: { application/json: { schema: { $ref: '#/components/schemas/BookInput' } } }
-      responses:
-        '200':
-          description: Libro actualizado
-          content: { application/json: { schema: { $ref: '#/components/schemas/Book' } } }
-        default: { $ref: '#/components/responses/Error' }
-    patch:
-      summary: Baja logica o reactivacion (bibliotecario)
+      summary: Alta de título con sus primeros ejemplares
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [active], properties: { active: { type: boolean } } }
+            schema:
+              $ref: '#/components/schemas/BookCreate'
+            example:
+              isbn: 978-0-13-235088-4
+              title: Clean Code
+              author: Robert C. Martin
+              publisher: Prentice Hall
+              year: 2008
+              category: Programación
+              description: Buenas prácticas para escribir código legible.
+              siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+              quantity: 2
+      responses:
+        '201':
+          description: Título creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookWithStock'
+        '400':
+          description: VALIDATION_ERROR · INVALID_ISBN · INVALID_QUANTITY — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                INVALID_ISBN:
+                  summary: INVALID_ISBN
+                  value:
+                    type: https://uadenet.local/errors/invalid-isbn
+                    title: Bad Request
+                    status: 400
+                    code: INVALID_ISBN
+                    detail: 'El ISBN no es válido: revisá el dígito verificador.'
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                INVALID_QUANTITY:
+                  summary: INVALID_QUANTITY
+                  value:
+                    type: https://uadenet.local/errors/invalid-quantity
+                    title: Bad Request
+                    status: 400
+                    code: INVALID_QUANTITY
+                    detail: No se pueden ingresar más de 50 ejemplares por vez.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: BOOK_EXISTS — Ya existe un título con ese ISBN en el catálogo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                BOOK_EXISTS:
+                  summary: BOOK_EXISTS
+                  value:
+                    type: https://uadenet.local/errors/book-exists
+                    title: Conflict
+                    status: 409
+                    code: BOOK_EXISTS
+                    detail: Ya existe un título con ese ISBN en el catálogo.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Catálogo
+      operationId: crearLibro
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Alta de un título con sus primeros ejemplares en una sede **activa del Backoffice**. El ISBN se valida con su dígito verificador y se normaliza (sin guiones).
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /books/{isbn}:
+    parameters:
+    - $ref: '#/components/parameters/isbn'
+    - $ref: '#/components/parameters/correlationId'
+    get:
+      summary: Detalle de un título
       responses:
         '200':
-          description: Libro actualizado
-          content: { application/json: { schema: { $ref: '#/components/schemas/Book' } } }
-        default: { $ref: '#/components/responses/Error' }
-  /books/{isbn}/copies:
-    parameters: [{ $ref: '#/components/parameters/isbn' }]
+          description: Título
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookWithStock'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Catálogo
+      operationId: obtenerLibro
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Ficha del título con su stock por sede.
+    put:
+      summary: Editar los datos de un título
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookInput'
+            example:
+              title: Clean Code
+              author: Robert C. Martin
+              publisher: Prentice Hall
+              year: 2008
+              category: Programación
+              description: Edición revisada.
+      responses:
+        '200':
+          description: Título actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Catálogo
+      operationId: editarLibro
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Edita los datos bibliográficos. El ISBN no se modifica y los ejemplares se administran aparte.
+    patch:
+      summary: Baja lógica o reactivación
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - active
+              properties:
+                active:
+                  type: boolean
+            example:
+              active: false
+      responses:
+        '200':
+          description: Título
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: 'COPIES_ON_LOAN — No se puede dar de baja: hay 1 ejemplar prestado sin devolver.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                COPIES_ON_LOAN:
+                  summary: COPIES_ON_LOAN
+                  value:
+                    type: https://uadenet.local/errors/copies-on-loan
+                    title: Conflict
+                    status: 409
+                    code: COPIES_ON_LOAN
+                    detail: 'No se puede dar de baja: hay 1 ejemplar prestado sin devolver.'
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Catálogo
+      operationId: cambiarEstadoLibro
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Baja lógica (`active: false`) o reactivación. No se puede dar de baja con ejemplares prestados.
+  /books/{isbn}/cover:
+    parameters:
+    - $ref: '#/components/parameters/isbn'
+    - $ref: '#/components/parameters/correlationId'
+    put:
+      summary: Cambiar la portada
+      description: |-
+        **Rol:** Bibliotecario
+
+        Sube la imagen (JPEG, PNG o WebP, hasta 1 MB; el tipo se verifica por el contenido) o guarda una URL externa `https://`. Al reemplazar, la imagen subida anterior se borra. Las imágenes se guardan en el disco del servicio (`PORTADAS_DIR`), sin servicio externo.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+          application/json:
+            schema:
+              type: object
+              required:
+              - url
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  example: https://covers.openlibrary.org/b/isbn/9780132350884-L.jpg
+      responses:
+        '200':
+          description: Libro con la portada nueva
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '413':
+          description: COVER_TOO_LARGE — La imagen supera 1 MB. Subí una más liviana.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                COVER_TOO_LARGE:
+                  summary: COVER_TOO_LARGE
+                  value:
+                    type: https://uadenet.local/errors/cover-too-large
+                    title: Payload Too Large
+                    status: 413
+                    code: COVER_TOO_LARGE
+                    detail: La imagen supera 1 MB. Subí una más liviana.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '415':
+          description: COVER_INVALID_TYPE — La portada tiene que ser una imagen JPG, PNG o WebP.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                COVER_INVALID_TYPE:
+                  summary: COVER_INVALID_TYPE
+                  value:
+                    type: https://uadenet.local/errors/cover-invalid-type
+                    title: Unsupported Media Type
+                    status: 415
+                    code: COVER_INVALID_TYPE
+                    detail: La portada tiene que ser una imagen JPG, PNG o WebP.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Portadas
+      operationId: cambiarPortada
+      x-roles: Bibliotecario
+    delete:
+      summary: Quitar la portada
+      responses:
+        '200':
+          description: Libro sin portada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Book'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}/cover
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Portadas
+      operationId: quitarPortada
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Quita la portada del título (y borra el archivo si era una imagen subida).
+  /covers/{archivo}:
     get:
-      summary: Ejemplares de un titulo (bibliotecario)
+      summary: Imagen de una portada subida
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Devuelve una imagen subida. El nombre cambia en cada subida, así que se cachea como inmutable.
+
+        El archivo no cambia nunca (nombre nuevo en cada subida), así que se cachea como inmutable.
+      parameters:
+      - name: archivo
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: La imagen
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/covers/{archivo}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/covers/{archivo}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/covers/{archivo}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/covers/{archivo}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Portadas
+      operationId: obtenerPortada
+      x-roles: Estudiante y bibliotecario
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /books/{isbn}/copies:
+    parameters:
+    - $ref: '#/components/parameters/isbn'
+    - $ref: '#/components/parameters/correlationId'
+    get:
+      summary: Ejemplares de un título
       responses:
         '200':
           description: Ejemplares
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Copy' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Copy'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Ejemplares y stock
+      operationId: listarEjemplaresDeLibro
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Ejemplares físicos de un título, con código de inventario, sede y estado.
     post:
-      summary: Agregar ejemplares (bibliotecario)
+      summary: Alta de ejemplares en una sede
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [siteId, quantity]
+              required:
+              - siteId
+              - quantity
               properties:
-                siteId: { $ref: '#/components/schemas/SiteId' }
-                quantity: { type: integer, minimum: 1 }
+                siteId:
+                  $ref: '#/components/schemas/SiteId'
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+            example:
+              siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+              quantity: 3
       responses:
         '201':
           description: Ejemplares creados
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Copy' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Copy'
+        '400':
+          description: VALIDATION_ERROR · INVALID_QUANTITY — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                INVALID_QUANTITY:
+                  summary: INVALID_QUANTITY
+                  value:
+                    type: https://uadenet.local/errors/invalid-quantity
+                    title: Bad Request
+                    status: 400
+                    code: INVALID_QUANTITY
+                    detail: No se pueden ingresar más de 50 ejemplares por vez.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Ejemplares y stock
+      operationId: agregarEjemplares
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Ingresa ejemplares nuevos (códigos `BA-xxx` correlativos) en una sede **activa del Backoffice**.
   /books/{isbn}/copies/{code}:
     parameters:
-      - $ref: '#/components/parameters/isbn'
-      - { name: code, in: path, required: true, schema: { type: string } }
+    - $ref: '#/components/parameters/isbn'
+    - name: code
+      in: path
+      required: true
+      schema:
+        type: string
+    - $ref: '#/components/parameters/correlationId'
     patch:
-      summary: Cambiar el estado de un ejemplar (bibliotecario)
+      summary: Cambiar el estado de un ejemplar
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [status]
-              properties: { status: { type: string, enum: [available, maintenance, retired] } }
+              required:
+              - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - available
+                  - maintenance
+                  - retired
+            example:
+              status: maintenance
       responses:
         '200':
-          description: Ejemplar actualizado
-          content: { application/json: { schema: { $ref: '#/components/schemas/Copy' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Ejemplar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Copy'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: 'COPY_ON_LOAN — El ejemplar está prestado: registrá la devolución antes de cambiar su estado.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                COPY_ON_LOAN:
+                  summary: COPY_ON_LOAN
+                  value:
+                    type: https://uadenet.local/errors/copy-on-loan
+                    title: Conflict
+                    status: 409
+                    code: COPY_ON_LOAN
+                    detail: 'El ejemplar está prestado: registrá la devolución antes de cambiar su estado.'
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}/copies/{code}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Ejemplares y stock
+      operationId: cambiarEstadoEjemplar
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Pasa un ejemplar a disponible, mantenimiento o baja. Un ejemplar prestado no se puede cambiar.
+  /copies:
+    get:
+      summary: Ejemplares de todo el catálogo, ordenados por título (stock por sede)
+      parameters:
+      - $ref: '#/components/parameters/siteIdQuery'
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Página de ejemplares
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CopyPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/copies
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Ejemplares y stock
+      operationId: listarStock
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Stock por sede: ejemplares de todo el catálogo ordenados por título, paginados.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /categories:
     get:
-      summary: Categorias del catalogo activo
+      summary: Categorías (con `all=true`, todas las válidas; si no, las que tienen títulos activos)
+      parameters:
+      - name: all
+        in: query
+        schema:
+          type: boolean
       responses:
         '200':
-          description: Categorias
-          content: { application/json: { schema: { type: array, items: { type: string } } } }
+          description: Categorías
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/categories
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/categories
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/categories
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: listarCategorias
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Categorías del catálogo.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /sites:
     get:
-      summary: Sedes
+      summary: Sedes (vienen del Backoffice)
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Sedes que vienen del Backoffice (`GET /internal/v1/sites`), copiadas localmente y refrescadas cada 10 minutos. Sin `all`, solo las activas.
+
+        Sedes activas del Backoffice, para elegir dónde prestar o cargar stock. Con all=true incluye las dadas de baja.
+      parameters:
+      - name: all
+        in: query
+        schema:
+          type: boolean
       responses:
         '200':
           description: Sedes
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Site' } } } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Site'
+              example:
+              - id: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                code: MON
+                name: Monserrat
+                city: CABA
+                address: Lima 717
+                active: true
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: listarSedes
+      x-roles: Estudiante y bibliotecario
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /locations:
     get:
       summary: Ubicaciones (sincronizadas desde el Backoffice)
       responses:
         '200':
           description: Ubicaciones
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Location' } } } }
-  /loans:
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Location'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/locations
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/locations
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/locations
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: listarUbicaciones
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Ubicaciones recibidas por el evento `backoffice.location.upserted.v1`.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /me:
     get:
-      summary: Prestamos (el estudiante ve solo los propios)
-      parameters:
-        - $ref: '#/components/parameters/q'
-        - $ref: '#/components/parameters/siteIdQuery'
-        - { name: status, in: query, schema: { type: string, enum: [active, overdue, returned, all] } }
+      summary: La persona que inició sesión
       responses:
         '200':
-          description: Prestamos
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LoanView' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Persona
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reader'
+              example:
+                id: 00000000-0000-4000-8000-000000000102
+                name: Ana García
+                email: test.estudiante@uade.edu.ar
+                studentId: '000123'
+                nationalId: 41.222.333
+                role: student
+                defaultSiteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                initials: AG
+                label: Estudiante
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/me
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/me
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/me
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: obtenerYo
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        La persona que inició sesión. El id y el rol salen del token (o del Gateway); nombre, DNI, legajo y sede, del Backoffice (`GET /internal/v1/users/{userId}`), porque el CORE real no los da. Si el Backoffice no responde, devuelve datos mínimos.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /rules:
+    get:
+      summary: Reglas vigentes de préstamo y multa, y la fecha de hoy en Buenos Aires
+      responses:
+        '200':
+          description: Reglas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rules'
+              example:
+                today: '2026-11-10'
+                timeZone: America/Argentina/Buenos_Aires
+                loanDays: 14
+                renewalDays: 3
+                maxRenewals: 2
+                penaltyAfterDaysLate: 8
+                dueSoonDays: 3
+                lateFee:
+                  baseAmount: '5000.00'
+                  dailyAmount: '500.00'
+                  graceDays: 7
+                  currency: ARS
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/rules
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/rules
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/rules
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: obtenerReglas
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Reglas vigentes (plazos, renovaciones, umbral de sanción, tarifa) y la fecha de hoy en Buenos Aires. El frontend no hardcodea reglas.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /rates/late-fee:
+    get:
+      summary: Tarifa de la multa que rige hoy (la de la sede si tiene una propia; si no, la global)
+      parameters:
+      - $ref: '#/components/parameters/siteIdQuery'
+      responses:
+        '200':
+          description: Tarifa vigente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LateFee'
+              example:
+                baseAmount: '5000.00'
+                dailyAmount: '500.00'
+                graceDays: 7
+                currency: ARS
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Referencias
+      operationId: obtenerTarifaMulta
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Tarifa de la multa que rige hoy: la de la sede si el Backoffice cargó una propia; si no, la global. Multa = base + diaria × (días de atraso − 7).
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /loans:
+    get:
+      summary: Préstamos (el estudiante ve solo los propios), del más reciente al más viejo
+      parameters:
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/siteIdQuery'
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - active
+          - overdue
+          - returned
+          - all
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Página de préstamos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: listarPrestamos
+      x-roles: Estudiante y bibliotecario (el estudiante ve solo los propios)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (el estudiante ve solo los propios)
+
+        Préstamos del más reciente al más viejo. `q` busca por código, ISBN, título, ejemplar, código de retiro y por nombre, DNI o legajo (estos últimos vía Backoffice).
     post:
-      summary: Solicitar un prestamo (estudiante)
+      summary: Solicitar un préstamo
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [isbn, siteId]
+              required:
+              - isbn
+              - siteId
               properties:
-                isbn: { type: string }
-                siteId: { $ref: '#/components/schemas/SiteId' }
+                isbn:
+                  type: string
+                siteId:
+                  $ref: '#/components/schemas/SiteId'
+            example:
+              isbn: '9780078022159'
+              siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
       responses:
         '201':
-          description: Prestamo creado
-          content: { application/json: { schema: { $ref: '#/components/schemas/Loan' } } }
-        default: { $ref: '#/components/responses/Error' }
-  /loans/{id}:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+          description: Préstamo creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+              example:
+                id: 3b6f1c2e-8a4d-4f1b-9c2e-5d7a8b9c0d1e
+                code: PRE-1009
+                isbn: '9780078022159'
+                copyCode: BA-019
+                userId: u-ana
+                siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                loanedAt: '2026-11-10'
+                dueAt: '2026-11-24'
+                returnedAt: null
+                renewals: 0
+                pickupCode: RET-618430
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: NO_COPIES · LOAN_EXISTS · SANCTION_PENDING · BOOK_INACTIVE — No hay ejemplares disponibles de Clean Code en Monserrat.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NO_COPIES:
+                  summary: NO_COPIES
+                  value:
+                    type: https://uadenet.local/errors/no-copies
+                    title: Conflict
+                    status: 409
+                    code: NO_COPIES
+                    detail: No hay ejemplares disponibles de Clean Code en Monserrat.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                LOAN_EXISTS:
+                  summary: LOAN_EXISTS
+                  value:
+                    type: https://uadenet.local/errors/loan-exists
+                    title: Conflict
+                    status: 409
+                    code: LOAN_EXISTS
+                    detail: Ya tenés un préstamo activo de este título.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                SANCTION_PENDING:
+                  summary: SANCTION_PENDING
+                  value:
+                    type: https://uadenet.local/errors/sanction-pending
+                    title: Conflict
+                    status: 409
+                    code: SANCTION_PENDING
+                    detail: Tenés una sanción pendiente de pago. Regularizá la multa para volver a solicitar préstamos.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                BOOK_INACTIVE:
+                  summary: BOOK_INACTIVE
+                  value:
+                    type: https://uadenet.local/errors/book-inactive
+                    title: Conflict
+                    status: 409
+                    code: BOOK_INACTIVE
+                    detail: El título está dado de baja y no se puede solicitar.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: solicitarPrestamo
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Toma el primer ejemplar disponible de la sede (con bloqueo de fila) y crea el préstamo de 14 días con código de retiro, todo en una transacción.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /loans/stats:
     get:
-      summary: Detalle de un prestamo (404 si es de otro estudiante)
+      summary: Cantidad de préstamos por estado para la misma búsqueda (pestañas y contadores)
+      parameters:
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/siteIdQuery'
       responses:
         '200':
-          description: Prestamo
-          content: { application/json: { schema: { $ref: '#/components/schemas/LoanView' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Cantidades
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanStats'
+              example:
+                active: 4
+                overdue: 2
+                returned: 2
+                all: 6
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/loans/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: contarPrestamos
+      x-roles: Estudiante y bibliotecario (propios)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propios)
+
+        Cantidad por estado para la misma búsqueda (pestañas y contadores).
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /loans/{id}:
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
+    get:
+      summary: Detalle de un préstamo
+      responses:
+        '200':
+          description: Préstamo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanView'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: obtenerPrestamo
+      x-roles: Estudiante y bibliotecario (propios)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propios)
+
+        Detalle del préstamo con libro, estudiante, estado calculado, sanción y multa prevista. Destino de los links del Portal del Estudiante.
   /loans/{id}/renew:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
     post:
-      summary: Renovar un prestamo propio (estudiante)
+      summary: Renovar
       responses:
         '200':
-          description: Prestamo renovado
-          content: { application/json: { schema: { $ref: '#/components/schemas/Loan' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Préstamo renovado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: ALREADY_RETURNED · SANCTION_PENDING · RENEWAL_LIMIT · RENEWAL_NOT_ALLOWED — Este préstamo ya fue devuelto.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                ALREADY_RETURNED:
+                  summary: ALREADY_RETURNED
+                  value:
+                    type: https://uadenet.local/errors/already-returned
+                    title: Conflict
+                    status: 409
+                    code: ALREADY_RETURNED
+                    detail: Este préstamo ya fue devuelto.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                SANCTION_PENDING:
+                  summary: SANCTION_PENDING
+                  value:
+                    type: https://uadenet.local/errors/sanction-pending
+                    title: Conflict
+                    status: 409
+                    code: SANCTION_PENDING
+                    detail: Tenés una sanción pendiente de pago. Regularizá la multa para volver a solicitar préstamos.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                RENEWAL_LIMIT:
+                  summary: RENEWAL_LIMIT
+                  value:
+                    type: https://uadenet.local/errors/renewal-limit
+                    title: Conflict
+                    status: 409
+                    code: RENEWAL_LIMIT
+                    detail: Ya renovaste este préstamo 2 veces.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                RENEWAL_NOT_ALLOWED:
+                  summary: RENEWAL_NOT_ALLOWED
+                  value:
+                    type: https://uadenet.local/errors/renewal-not-allowed
+                    title: Conflict
+                    status: 409
+                    code: RENEWAL_NOT_ALLOWED
+                    detail: Este préstamo no se puede renovar.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans/{id}/renew
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: renovarPrestamo
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Extiende 3 días la fecha límite (máximo 2 renovaciones, sin sanción pendiente).
   /loans/{id}/return:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
     post:
-      summary: Registrar la devolucion (bibliotecario)
+      summary: Registrar la devolución
       responses:
         '200':
-          description: Prestamo devuelto y sancion generada, si corresponde
+          description: Préstamo cerrado y, si correspondía, la sanción generada
           content:
             application/json:
               schema:
                 type: object
+                required:
+                - loan
+                - penalty
                 properties:
-                  loan: { $ref: '#/components/schemas/Loan' }
-                  penalty: { allOf: [{ $ref: '#/components/schemas/Penalty' }], nullable: true }
-        default: { $ref: '#/components/responses/Error' }
+                  loan:
+                    $ref: '#/components/schemas/Loan'
+                  penalty:
+                    allOf:
+                    - $ref: '#/components/schemas/Penalty'
+                    nullable: true
+                    type: object
+              example:
+                loan:
+                  id: 3b6f1c2e-8a4d-4f1b-9c2e-5d7a8b9c0d1e
+                  code: PRE-1001
+                  isbn: '9780078022159'
+                  copyCode: BA-019
+                  userId: u-ana
+                  siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                  loanedAt: '2026-11-10'
+                  dueAt: '2026-11-24'
+                  returnedAt: '2026-10-30'
+                  renewals: 0
+                  pickupCode: RET-618430
+                penalty:
+                  id: 00000000-0000-4000-9000-000000000031
+                  code: SAN-00031
+                  loanId: 00000000-0000-4000-8000-000000001001
+                  loanCode: PRE-1001
+                  userId: u-ana
+                  isbn: '9780132350884'
+                  amount: '5500.00'
+                  currency: ARS
+                  daysLate: 8
+                  originalDueAt: '2026-10-22'
+                  detectedAt: '2026-10-31'
+                  paidAt: null
+                  status: pending
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: ALREADY_RETURNED — Este préstamo ya fue devuelto.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                ALREADY_RETURNED:
+                  summary: ALREADY_RETURNED
+                  value:
+                    type: https://uadenet.local/errors/already-returned
+                    title: Conflict
+                    status: 409
+                    code: ALREADY_RETURNED
+                    detail: Este préstamo ya fue devuelto.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans/{id}/return
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Préstamos
+      operationId: registrarDevolucion
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Recepción física en el mostrador: cierra el préstamo y libera el ejemplar. Con 8 días de atraso o más crea la sanción (y su evento en la outbox) en la misma transacción y después intenta el débito en el CORE.
   /penalties:
     get:
-      summary: Sanciones (el estudiante ve solo las propias)
+      summary: Sanciones (el estudiante ve solo las propias), de la más nueva a la más vieja
       parameters:
-        - $ref: '#/components/parameters/q'
-        - { name: status, in: query, schema: { type: string, enum: [all, paid, pending] } }
+      - $ref: '#/components/parameters/q'
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - paid
+          - pending
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
       responses:
         '200':
-          description: Sanciones
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/PenaltyView' } } } }
-        default: { $ref: '#/components/responses/Error' }
-  /penalties/{id}:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+          description: Página de sanciones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PenaltyPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Sanciones
+      operationId: listarSanciones
+      x-roles: Estudiante y bibliotecario (propias)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propias)
+
+        Sanciones de la más nueva a la más vieja.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /penalties/stats:
     get:
-      summary: Detalle de una sancion (404 si es de otro estudiante)
+      summary: Cantidades y montos de sanciones para la misma búsqueda
+      parameters:
+      - $ref: '#/components/parameters/q'
       responses:
         '200':
-          description: Sancion
-          content: { application/json: { schema: { $ref: '#/components/schemas/PenaltyView' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Cantidades
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PenaltyStats'
+              example:
+                all: 2
+                pending: 0
+                paid: 2
+                pendingAmount: '0.00'
+                paidAmount: '5000.00'
+                currency: ARS
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/penalties/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties/stats
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Sanciones
+      operationId: contarSanciones
+      x-roles: Estudiante y bibliotecario (propias)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propias)
+
+        Cantidades y montos (pendiente y cobrado) para la misma búsqueda.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /penalties/{id}:
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
+    get:
+      summary: Detalle de una sanción
+      responses:
+        '200':
+          description: Sanción
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PenaltyView'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Sanciones
+      operationId: obtenerSancion
+      x-roles: Estudiante y bibliotecario (propias)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propias)
+
+        Detalle de la sanción con libro y estudiante.
   /penalties/{id}/payments:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
     post:
-      summary: Pagar una sancion propia con saldo institucional (estudiante)
+      summary: Pagar la multa con el saldo institucional
       responses:
         '201':
           description: Comprobante
-          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReceipt' } } }
-        default: { $ref: '#/components/responses/Error' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentReceipt'
+              example:
+                operationId: 3add515a-b1e3-476f-8813-e8f173c7af12
+                penaltyId: 00000000-0000-4000-9000-000000000031
+                penaltyCode: SAN-00031
+                amount: '5500.00'
+                currency: ARS
+                method: institutionalBalance
+                paidAt: '2026-11-09'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: ALREADY_PAID · WALLET_NOT_FOUND — Esta multa ya fue abonada.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                ALREADY_PAID:
+                  summary: ALREADY_PAID
+                  value:
+                    type: https://uadenet.local/errors/already-paid
+                    title: Conflict
+                    status: 409
+                    code: ALREADY_PAID
+                    detail: Esta multa ya fue abonada.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                WALLET_NOT_FOUND:
+                  summary: WALLET_NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/wallet-not-found
+                    title: Conflict
+                    status: 409
+                    code: WALLET_NOT_FOUND
+                    detail: Tu cuenta UADEnet todavía no tiene billetera. Consultá en Soporte UADEnet.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '422':
+          description: INSUFFICIENT_FUNDS — No tenés saldo suficiente en tu cuenta UADEnet para pagar esta multa.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INSUFFICIENT_FUNDS:
+                  summary: INSUFFICIENT_FUNDS
+                  value:
+                    type: https://uadenet.local/errors/insufficient-funds
+                    title: Unprocessable Entity
+                    status: 422
+                    code: INSUFFICIENT_FUNDS
+                    detail: No tenés saldo suficiente en tu cuenta UADEnet para pagar esta multa.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '503':
+          description: CORE_UNAVAILABLE — No pudimos procesar el pago en este momento. Intentá de nuevo en unos minutos.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                CORE_UNAVAILABLE:
+                  summary: CORE_UNAVAILABLE
+                  value:
+                    type: https://uadenet.local/errors/core-unavailable
+                    title: Service Unavailable
+                    status: 503
+                    code: CORE_UNAVAILABLE
+                    detail: No pudimos procesar el pago en este momento. Intentá de nuevo en unos minutos.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Sanciones
+      operationId: pagarSancion
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Paga la multa con el saldo institucional: la Biblioteca pide el débito al CORE con `Idempotency-Key` = id de la sanción (reintentar nunca cobra dos veces).
   /notifications:
     get:
       summary: Notificaciones del estudiante
       parameters:
-        - { name: filter, in: query, schema: { type: string, enum: [all, unread, dueDates, penalties] } }
+      - name: filter
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - unread
+          - dueDates
+          - penalties
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
       responses:
         '200':
-          description: Notificaciones
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Notification' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Página de notificaciones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPage'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/notifications
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/notifications
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/notifications
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/notifications
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Notificaciones
+      operationId: listarNotificaciones
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Avisos del estudiante (vencimientos, sanciones, comprobantes).
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /notifications/unread-count:
+    get:
+      summary: Cantidad de notificaciones sin leer (hasta 100; `more` indica que hay más)
+      responses:
+        '200':
+          description: Cantidad
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - count
+                - more
+                properties:
+                  count:
+                    type: integer
+                  more:
+                    type: boolean
+              example:
+                count: 1
+                more: false
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/notifications/unread-count
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/notifications/unread-count
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/notifications/unread-count
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/notifications/unread-count
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Notificaciones
+      operationId: contarNoLeidas
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Cantidad sin leer para la campanita del header.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /notifications/read-all:
     post:
-      summary: Marcar todas como leidas (estudiante)
+      summary: Marcar todas como leídas
       responses:
-        '200':
-          description: Notificaciones actualizadas
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Notification' } } } }
-        default: { $ref: '#/components/responses/Error' }
+        '204':
+          description: Listo
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/notifications/read-all
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/notifications/read-all
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/notifications/read-all
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/notifications/read-all
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Notificaciones
+      operationId: marcarTodasLeidas
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Marca todas como leídas.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /notifications/{id}:
-    parameters: [{ $ref: '#/components/parameters/id' }]
+    parameters:
+    - $ref: '#/components/parameters/id'
+    - $ref: '#/components/parameters/correlationId'
     patch:
-      summary: Marcar una notificacion como leida (estudiante)
+      summary: Marcar una como leída
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [read], properties: { read: { type: boolean, enum: [true] } } }
+            schema:
+              type: object
+              required:
+              - read
+              properties:
+                read:
+                  type: boolean
+                  enum:
+                  - true
+            example:
+              read: true
       responses:
         '200':
-          description: Notificacion
-          content: { application/json: { schema: { $ref: '#/components/schemas/Notification' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Notificación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/notifications/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/notifications/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/notifications/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/notifications/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/notifications/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Notificaciones
+      operationId: marcarLeida
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Marca una notificación como leída.
   /indicators:
     get:
-      summary: Indicadores del panel (bibliotecario)
-      parameters: [{ $ref: '#/components/parameters/siteIdQuery' }]
+      summary: Contadores de inventario
+      parameters:
+      - $ref: '#/components/parameters/siteIdQuery'
       responses:
         '200':
-          description: Indicadores
-          content: { application/json: { schema: { $ref: '#/components/schemas/Indicators' } } }
-        default: { $ref: '#/components/responses/Error' }
+          description: Contadores
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indicators'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/indicators
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/indicators
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/indicators
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/indicators
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Panel bibliotecario
+      operationId: obtenerIndicadores
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Contadores de inventario de la sede (títulos, ejemplares, disponibles, prestados, mantenimiento, vencidos).
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
   /activities:
     get:
-      summary: Actividad reciente (bibliotecario)
+      summary: Actividad reciente
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
       responses:
         '200':
           description: Actividad
-          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Activity' } } } }
-        default: { $ref: '#/components/responses/Error' }
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Activity'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/activities
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/activities
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/activities
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/activities
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Panel bibliotecario
+      operationId: listarActividad
+      x-roles: Bibliotecario
+      description: |-
+        **Rol:** Bibliotecario
+
+        Actividad reciente: préstamos, devoluciones, sanciones, cobros y altas de ejemplares.
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+tags:
+- name: Catálogo
+  description: 'Títulos del catálogo: búsqueda, alta, edición y baja lógica.'
+- name: Portadas
+  description: 'Imágenes de tapa: subidas al disco del servicio o URL externa.'
+- name: Ejemplares y stock
+  description: Ejemplares físicos por sede (las sedes vienen del Backoffice).
+- name: Referencias
+  description: Sedes, categorías, ubicaciones, reglas y tarifa de la multa.
+- name: Préstamos
+  description: Solicitud, renovación, consulta y devolución física.
+- name: Sanciones
+  description: Multas por devolución tardía y su pago con el saldo institucional.
+- name: Notificaciones
+  description: Avisos del estudiante.
+- name: Panel bibliotecario
+  description: Indicadores y actividad para el panel bibliotecario.

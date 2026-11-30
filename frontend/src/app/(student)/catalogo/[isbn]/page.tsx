@@ -1,5 +1,6 @@
 "use client";
 
+import { useReglas, useSedes } from "@/lib/referencias";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
@@ -12,17 +13,10 @@ import { CategoriaPill, Disponibilidad, Pill } from "@/components/ui/StatusPill"
 import { Mono, SinResultados } from "@/components/ui/Tabla";
 import { getBook } from "@/lib/api/books";
 import { createLoan } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 import { mensajeDeError } from "@/lib/api/errors";
-import {
-  calcularFechaLimite,
-  DIAS_PRESTAMO,
-  DIAS_TOLERANCIA,
-  formatFecha,
-  HOY,
-  nombreSede,
-  SEDES,
-} from "@/lib/domain/rules";
+import { formatFecha, formatMonto, sumarDias } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { SedeId } from "@/lib/domain/types";
 import { useSedeActiva } from "@/lib/sedeActiva";
 
@@ -49,11 +43,13 @@ export default function DetalleLibro() {
   const { isbn } = useParams<{ isbn: string }>();
   const router = useRouter();
   const sedeActiva = useSedeActiva();
-  const { datos: libro, error: errorCarga, cargando } = useApi(() => getBook(isbn), [isbn]);
+  const { datos: libro, error: errorCarga, cargando } = useApi(["getBook", isbn], () => getBook(isbn));
 
   // El backend informa solo los ejemplares libres por sede (los totales
   // son un dato del bibliotecario), asi que la tabla muestra esos.
-  const porSede: FilaSede[] = SEDES.map((s) => ({
+  const { sedes } = useSedes();
+  const reglas = useReglas();
+  const porSede: FilaSede[] = (sedes ?? []).map((s) => ({
     sede: s.id,
     nombre: s.nombre,
     ciudad: s.ciudad,
@@ -157,7 +153,7 @@ export default function DetalleLibro() {
       <Contenido>
         <div className="grid gap-5 lg:grid-cols-[250px_1fr] lg:items-start lg:gap-6">
           <Card className="flex justify-center">
-            <Portada titulo={libro.titulo} tamano="lg" mostrarTitulo isbn={libro.isbn} />
+            <Portada titulo={libro.titulo} tamano="lg" mostrarTitulo url={libro.portadaUrl} />
           </Card>
 
           <div className="min-w-0">
@@ -253,7 +249,7 @@ export default function DetalleLibro() {
                 Volver al catálogo
               </BotonLink>
               <p className="text-xs text-apagado">
-                Retiro presencial en la sede seleccionada · {DIAS_PRESTAMO} días
+                Retiro presencial en la sede seleccionada · {reglas?.diasPrestamo ?? "—"} días
                 de préstamo
               </p>
             </div>
@@ -294,19 +290,23 @@ export default function DetalleLibro() {
               {nombreSede(sedeElegida)}
             </Dato>
             <Dato label="Fecha de solicitud" destacado>
-              {formatFecha(HOY)}
+              {reglas ? formatFecha(reglas.hoy) : "—"}
             </Dato>
             <Dato label="Fecha límite de devolución" destacado>
-              {formatFecha(calcularFechaLimite(HOY))}
+              {reglas ? formatFecha(sumarDias(reglas.hoy, reglas.diasPrestamo)) : "—"}
             </Dato>
           </Datos>
         </div>
 
         <div className="mt-4 flex flex-col gap-3">
           <Aviso tono="alerta">
-            Pasados {DIAS_TOLERANCIA} días de la fecha límite sin devolver el
+            Pasados {(reglas?.diasParaSancion ?? 8) - 1} días de la fecha límite sin devolver el
             libro se aplica una sanción y una multa sobre tu saldo
-            institucional.
+            institucional
+            {reglas
+              ? ` (${formatMonto(reglas.multa.base)} más ${formatMonto(reglas.multa.diaria)} por cada día adicional)`
+              : ""}
+            .
           </Aviso>
 
           {error && <Aviso tono="error">{error}</Aviso>}

@@ -8,9 +8,8 @@ import { aplicarSancion } from "./sanciones.js";
  * Idempotente: aplicarSancion vuelve a chequear sancionDe dentro de su transaccion.
  */
 export async function detectarAtrasos(ctx: Contexto): Promise<Penalty[]> {
-  const candidatos = (await ctx.repo.prestamos())
-    .filter((p) => !p.fechaDevolucion && correspondeSancion(p, ctx.hoy))
-    .sort((a, b) => a.id.localeCompare(b.id));
+  // Solo los abiertos ya vencidos: la base filtra, aca se aplica la regla exacta.
+  const candidatos = (await ctx.repo.prestamosVencidosAntesDe(ctx.hoy)).filter((p) => correspondeSancion(p, ctx.hoy));
   const nuevas: Penalty[] = [];
   for (const prestamo of candidatos) {
     const sancion = await aplicarSancion(ctx, prestamo);

@@ -1,5 +1,7 @@
 import {
   calcularFechaLimite,
+  calcularMulta,
+  correspondeSancion,
   diasAtraso,
   diasRestantes,
   DIAS_RENOVACION,
@@ -11,27 +13,33 @@ import {
   puedeRenovar,
   sumarDias,
 } from "../dominio/reglas.js";
+import { randomUUID } from "node:crypto";
+import { ErrorDuplicado, type ConteoPrestamos, type NuevoPrestamo, type Pagina, type Repositorio, type Resultado } from "../datos/repositorio.js";
 import type { Loan, LoanView, Penalty, SedeId } from "../dominio/tipos.js";
-import { lectoresPorId, libroDesconocido, nombreDe, registrarActividad, type Contexto } from "./comun.js";
+import { lectoresPorId, libroDesconocido, nombreDe, registrarActividad, usuariosQueCoinciden, type Contexto } from "./comun.js";
 import { ErrorNegocio } from "./errores.js";
 import { notificar } from "./notificaciones.js";
-import { crearSancion, publicarSancion } from "./sanciones.js";
+import { crearSancion, despuesDeSancionar, elegirTarifa } from "./sanciones.js";
 
 export interface FiltroPrestamos {
-  /** Busca por ID de prestamo, DNI, legajo, nombre, titulo, ISBN o comprobante. */
+  /** Busca por codigo de prestamo, DNI, legajo, nombre, titulo, ISBN, ejemplar o codigo de retiro. */
   q?: string;
   estado?: "activos" | "vencidos" | "devueltos" | "todos";
   userId?: string;
-  sede?: SedeId | "todas";
+  sede?: SedeId;
 }
 
 const noHayPrestamo = () => new ErrorNegocio("NOT_FOUND", "No encontramos ese préstamo.", 404);
+/** Numero del codigo legible, para ordenar ("PRE-999" < "PRE-1000"). */
+const yaTenesEsteTitulo = () => new ErrorNegocio("LOAN_EXISTS", "Ya tenés un préstamo activo de este título.", 409);
 
+/** Enriquece solo los prestamos de la pagina: libros, sanciones y lectores de esos ids. */
 async function vistas(ctx: Contexto, prestamos: Loan[]): Promise<LoanView[]> {
-  const [libros, sanciones, lector] = await Promise.all([
-    ctx.repo.libros(),
-    ctx.repo.sanciones(),
+  const [libros, sanciones, lector, tarifas] = await Promise.all([
+    ctx.repo.librosPorIsbn([...new Set(prestamos.map((p) => p.isbn))]),
+    ctx.repo.sancionesDePrestamos(prestamos.map((p) => p.id)),
     lectoresPorId(ctx, prestamos.map((p) => p.userId)),
+    ctx.repo.tarifas(),
   ]);
   return prestamos.map((loan) => {
     const sancion = sanciones.find((s) => s.loanId === loan.id) ?? null;
@@ -43,38 +51,30 @@ async function vistas(ctx: Contexto, prestamos: Loan[]): Promise<LoanView[]> {
       diasRestantes: diasRestantes(loan, ctx.hoy),
       diasAtraso: diasAtraso(loan, ctx.hoy),
       sancion,
+      renovacion: puedeRenovar(loan, sancion, ctx.hoy),
+      multaPrevista: !loan.fechaDevolucion && !sancion && correspondeSancion(loan, ctx.hoy)
+        ? calcularMulta(elegirTarifa(tarifas, ctx.hoy, loan.sede), diasAtraso(loan, ctx.hoy))
+        : null,
     };
   });
 }
 
-/** Los mas recientes primero. */
-export async function listarPrestamos(ctx: Contexto, filtro: FiltroPrestamos = {}): Promise<LoanView[]> {
-  const { q = "", estado = "todos", userId, sede = "todas" } = filtro;
-  const texto = q.trim().toLowerCase();
-  const soloDigitos = texto.replace(/\D/g, "");
+export const PAGINA_INICIAL: Pagina = { desde: 0, limite: 50 };
 
-  let prestamos = (await ctx.repo.prestamos()).filter(
-    (p) => (!userId || p.userId === userId) && (sede === "todas" || p.sede === sede),
-  );
-  if (estado === "activos") prestamos = prestamos.filter((p) => !p.fechaDevolucion);
-  else if (estado === "vencidos") prestamos = prestamos.filter((p) => !p.fechaDevolucion && diasAtraso(p, ctx.hoy) > 0);
-  else if (estado === "devueltos") prestamos = prestamos.filter((p) => p.fechaDevolucion !== null);
+/** Los mas recientes primero, filtrados y paginados en la base. */
+export async function listarPrestamos(ctx: Contexto, filtro: FiltroPrestamos = {}, pagina = PAGINA_INICIAL): Promise<Resultado<LoanView>> {
+  const r = await ctx.repo.buscarPrestamos({
+    texto: filtro.q, userIds: await usuariosQueCoinciden(ctx, filtro.q), userId: filtro.userId, sede: filtro.sede,
+    estado: filtro.estado, hoy: ctx.hoy,
+  }, pagina);
+  return { items: await vistas(ctx, r.items), hayMas: r.hayMas };
+}
 
-  const resultado = (await vistas(ctx, prestamos)).sort(
-    (a, b) => b.fechaPrestamo.localeCompare(a.fechaPrestamo) || b.id.localeCompare(a.id),
-  );
-  if (!texto) return resultado;
-  return resultado.filter(
-    (p) =>
-      p.id.toLowerCase().includes(texto) ||
-      p.isbn.includes(texto) ||
-      p.copia.toLowerCase().includes(texto) ||
-      p.codigoRetiro.toLowerCase().includes(texto) ||
-      p.libro.titulo.toLowerCase().includes(texto) ||
-      p.estudiante.nombre.toLowerCase().includes(texto) ||
-      (soloDigitos.length > 2 &&
-        (p.estudiante.legajo.includes(soloDigitos) || p.estudiante.dni.replace(/\D/g, "").includes(soloDigitos))),
-  );
+/** Cantidades por estado para la misma busqueda (pestanas y badges). */
+export async function contarPrestamos(ctx: Contexto, filtro: Omit<FiltroPrestamos, "estado"> = {}): Promise<ConteoPrestamos> {
+  return ctx.repo.contarPrestamos({
+    texto: filtro.q, userIds: await usuariosQueCoinciden(ctx, filtro.q), userId: filtro.userId, sede: filtro.sede, hoy: ctx.hoy,
+  });
 }
 
 /** Con userId (estudiante), un prestamo ajeno responde igual que uno inexistente. */
@@ -84,34 +84,37 @@ export async function obtenerPrestamo(ctx: Contexto, id: string, userId?: string
   return (await vistas(ctx, [prestamo]))[0];
 }
 
-/** Reserva el primer ejemplar disponible en la sede, con limite a 14 dias y codigo de retiro. */
+/**
+ * Toma el primer ejemplar disponible en la sede, con limite a 14 dias y codigo de retiro.
+ *
+ * Concurrencia: tomarEjemplarDisponible bloquea el ejemplar y saltea los que
+ * otro pedido ya tomo; si aun asi dos pedidos chocan, las restricciones de la
+ * base (un prestamo abierto por ejemplar y por usuario+titulo) rechazan el segundo.
+ */
 export async function solicitarPrestamo(ctx: Contexto, isbn: string, sede: SedeId, userId: string): Promise<Loan> {
   const nombre = await nombreDe(ctx, userId);
   return ctx.repo.transaccion(async (r) => {
-    const libro = await r.libro(isbn);
+    // Bloqueado: una baja del titulo en paralelo espera (o este pedido la ve).
+    const libro = await r.libro(isbn, { bloquear: true });
     if (!libro) throw new ErrorNegocio("NOT_FOUND", "No encontramos ese título.", 404);
     if (!libro.activo) {
       throw new ErrorNegocio("BOOK_INACTIVE", "El título está dado de baja y no se puede solicitar.", 409);
     }
-    if ((await r.sanciones()).some((s) => s.userId === userId && s.estado === "pendiente")) {
+    if (await r.tieneSancionPendiente(userId)) {
       throw new ErrorNegocio(
         "SANCTION_PENDING",
         "Tenés una sanción pendiente de pago. Regularizá la multa para volver a solicitar préstamos.",
         409,
       );
     }
-    if ((await r.prestamos()).some((p) => p.userId === userId && p.isbn === isbn && !p.fechaDevolucion)) {
-      throw new ErrorNegocio("LOAN_EXISTS", "Ya tenés un préstamo activo de este título.", 409);
-    }
-    const ejemplar = (await r.ejemplares(isbn))
-      .sort((a, b) => a.codigo.localeCompare(b.codigo))
-      .find((e) => e.sede === sede && e.estado === "disponible");
+    if (await r.prestamoAbierto(userId, isbn)) throw yaTenesEsteTitulo();
+    const ejemplar = await r.tomarEjemplarDisponible(isbn, sede);
     if (!ejemplar) {
       throw new ErrorNegocio("NO_COPIES", `No hay ejemplares disponibles de ${libro.titulo} en ${nombreSede(sede)}.`, 409);
     }
 
-    const prestamo: Loan = {
-      id: await r.siguienteId("prestamo"),
+    const prestamo = await crearConCodigoDeRetiro(r, {
+      id: randomUUID(),
       isbn,
       copia: ejemplar.codigo,
       userId,
@@ -121,21 +124,33 @@ export async function solicitarPrestamo(ctx: Contexto, isbn: string, sede: SedeI
       fechaDevolucion: null,
       renovaciones: 0,
       codigoRetiro: nuevoCodigoRetiro(),
-      tieneReservas: false,
-    };
-    await r.guardarPrestamo(prestamo);
-    await r.guardarEjemplares([{ ...ejemplar, estado: "prestado" }]);
+    });
+    await r.actualizarEjemplar({ ...ejemplar, estado: "prestado" });
     await notificar(
       r,
       userId,
       "comprobante",
       "Comprobante disponible",
-      `Tu préstamo ${prestamo.id} fue registrado. Retiralo en sede ${nombreSede(sede)} hasta el ${formatFecha(prestamo.fechaLimite)}.`,
+      `Tu préstamo ${prestamo.codigo} fue registrado. Retiralo en sede ${nombreSede(sede)} hasta el ${formatFecha(prestamo.fechaLimite)}.`,
       ctx.hoy,
     );
     await registrarActividad(r, "prestamo", `Nuevo préstamo · ${libro.titulo} — ${nombre}`, ctx.hoy);
     return prestamo;
   });
+}
+
+/** El codigo de retiro es unico entre los prestamos abiertos: ante un choque se sortea otro. */
+async function crearConCodigoDeRetiro(r: Repositorio, datos: NuevoPrestamo): Promise<Loan> {
+  for (let intento = 1; ; intento++) {
+    try {
+      return await r.crearPrestamo(intento === 1 ? datos : { ...datos, codigoRetiro: nuevoCodigoRetiro() });
+    } catch (e) {
+      if (!(e instanceof ErrorDuplicado)) throw e;
+      if (e.restriccion === "uq_prestamos_retiro_abierto" && intento < 5) continue;
+      if (e.restriccion === "uq_prestamos_titulo_abierto") throw yaTenesEsteTitulo();
+      throw e;
+    }
+  }
 }
 
 /** Codigo de error segun el mismo orden de chequeos que puedeRenovar. */
@@ -149,7 +164,7 @@ function codigoRenovacion(loan: Loan, sancion: Penalty | null): string {
 /** Extiende la fecha limite 3 dias si el prestamo admite renovacion. */
 export async function renovarPrestamo(ctx: Contexto, id: string, userId: string): Promise<Loan> {
   return ctx.repo.transaccion(async (r) => {
-    const prestamo = await r.prestamo(id);
+    const prestamo = await r.prestamo(id, { bloquear: true });
     if (!prestamo || prestamo.userId !== userId) throw noHayPrestamo();
     const sancion = (await r.sancionDe(id)) ?? null;
     const evaluacion = puedeRenovar(prestamo, sancion, ctx.hoy);
@@ -160,7 +175,7 @@ export async function renovarPrestamo(ctx: Contexto, id: string, userId: string)
       fechaLimite: sumarDias(prestamo.fechaLimite, DIAS_RENOVACION),
       renovaciones: prestamo.renovaciones + 1,
     };
-    await r.guardarPrestamo(renovado);
+    await r.actualizarPrestamo(renovado);
     await notificar(
       r,
       prestamo.userId,
@@ -183,29 +198,30 @@ export async function devolverPrestamo(ctx: Contexto, id: string): Promise<{ pre
   const nombre = previo ? await nombreDe(ctx, previo.userId) : "Estudiante";
 
   const resultado = await ctx.repo.transaccion(async (r) => {
-    const prestamo = await r.prestamo(id);
+    // Bloqueado: el job de atrasos no puede sancionarlo a la vez que se devuelve.
+    const prestamo = await r.prestamo(id, { bloquear: true });
     if (!prestamo) throw noHayPrestamo();
     if (prestamo.fechaDevolucion) throw new ErrorNegocio("ALREADY_RETURNED", "Este préstamo ya fue devuelto.", 409);
 
     const devuelto: Loan = { ...prestamo, fechaDevolucion: ctx.hoy };
-    await r.guardarPrestamo(devuelto);
-    const ejemplar = (await r.ejemplares(prestamo.isbn)).find((e) => e.codigo === prestamo.copia);
-    if (ejemplar) await r.guardarEjemplares([{ ...ejemplar, estado: "disponible" }]);
+    await r.actualizarPrestamo(devuelto);
+    const ejemplar = await r.ejemplar(prestamo.copia, { bloquear: true });
+    if (ejemplar) await r.actualizarEjemplar({ ...ejemplar, estado: "disponible" });
 
-    const sancion = await crearSancion(r, ctx.hoy, devuelto, nombre);
+    const sancion = await crearSancion(r, ctx.hoy, devuelto, nombre, ctx.correlationId);
     const titulo = (await r.libro(prestamo.isbn))?.titulo;
     await notificar(
       r,
       prestamo.userId,
       "comprobante",
       "Devolución registrada",
-      `Recibimos ${titulo ?? "el libro"} en sede ${nombreSede(prestamo.sede)}. El préstamo ${id} quedó cerrado.`,
+      `Recibimos ${titulo ?? "el libro"} en sede ${nombreSede(prestamo.sede)}. El préstamo ${prestamo.codigo} quedó cerrado.`,
       ctx.hoy,
     );
     await registrarActividad(r, "devolucion", `Devolución registrada · ${titulo ?? "Libro"} — ${nombre}`, ctx.hoy);
     return { prestamo: devuelto, sancion };
   });
 
-  if (resultado.sancion) await publicarSancion(ctx, resultado.sancion);
+  if (resultado.sancion) await despuesDeSancionar(ctx, resultado.sancion);
   return resultado;
 }

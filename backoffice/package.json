@@ -6,18 +6,25 @@
   "engines": {
     "node": ">=22"
   },
-  "description": "Backoffice simulado: publica mensajes en RabbitMQ",
+  "description": "Backoffice simulado: lecturas internas (sedes, personas, multa) y mensajes en RabbitMQ",
   "scripts": {
-    "publish:rate": "tsx src/publicar.ts rate",
-    "publish:location": "tsx src/publicar.ts location",
-    "publish:invalid": "tsx src/publicar.ts invalid",
+    "dev": "tsx watch --env-file-if-exists=.env src/servidor.ts",
+    "start": "tsx --env-file-if-exists=.env src/servidor.ts",
+    "publish:rate": "tsx --env-file-if-exists=.env src/publicar.ts rate",
+    "publish:location": "tsx --env-file-if-exists=.env src/publicar.ts location",
+    "publish:invalid": "tsx --env-file-if-exists=.env src/publicar.ts invalid",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/amqplib": "^0.10.8",
     "@types/node": "^22.20.5",
-    "tsx": "^4.23.15",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "@types/jsonwebtoken": "^9.0.10"
+  },
+  "dependencies": {
+    "amqplib": "^2.2.0",
+    "jsonwebtoken": "^9.0.2",
+    "tsx": "^4.23.15"
   }
 }

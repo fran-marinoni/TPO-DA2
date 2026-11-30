@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Informe Biblioteca G3</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+  :root { --azul: #1A2B4B; --azul2: #2D5DA1; --verde: #127453; --rojo: #D32F2F; --gris: #5b6472; --linea: #d9dee6; --fondo: #eef3fa; }
+  body { font-family: Inter, system-ui, sans-serif; color: #1c2330; font-size: 10.5pt; line-height: 1.5; margin: 0; background: #fff; }
+  h1 { font-size: 22pt; line-height: 1.2; margin: 0 0 10px; color: var(--azul); padding-bottom: 10px; border-bottom: 3px solid var(--azul2); }
+  h2 { font-size: 16pt; color: var(--azul2); margin: 22px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--linea); }
+  h3 { font-size: 13pt; color: var(--azul); margin: 18px 0 6px; }
+  h4 { font-size: 11pt; margin: 14px 0 4px; }
+  p { margin: 6px 0; }
+  code { font-family: 'JetBrains Mono', monospace; font-size: 8.6pt; background: #f1f3f6; padding: 1px 4px; border-radius: 3px; }
+  .integrantes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 30px; margin: 8px 0; }
+  .sub { color: var(--gris); font-size: 9.5pt; margin: 8px 0 12px; }
+  .nota { background: var(--fondo); border-left: 4px solid var(--azul2); padding: 8px 12px; margin: 10px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 9.5pt; }
+  th, td { border: 1px solid var(--linea); padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #f5f7fa; }
+  figure { margin: 10px 0 4px; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid var(--linea); border-radius: 4px; display: block; }
+  figcaption { text-align: center; color: var(--gris); font-style: italic; font-size: 9pt; margin-top: 5px; }
+  .vista { break-before: page; }
+  .salto { break-before: page; }
+  ul, ol { margin: 4px 0; padding-left: 22px; }
+  li { margin: 2px 0; }
+  .diagrama { border: 1px solid var(--linea); border-radius: 6px; padding: 6px; }
+</style>
+</head>
+<body>
+
+<h1>Informe de Vistas, Arquitectura e Integraciones — UADEnet Biblioteca (G3)</h1>
+
+<div class="integrantes">
+  <div><b>Barbieri</b></div><div><b>Marinoni</b></div>
+  <div><b>Brandt</b></div><div><b>Sanguineti</b></div>
+  <div><b>Buiz</b></div><div></div>
+</div>
+<p class="sub">Desarrollo de Aplicaciones II · Universidad Argentina de la Empresa · Noviembre 2026</p>
+
+<div class="nota"><b>Módulo:</b> UADEnet Biblioteca (Grupo 3) — Catálogo con stock por sede, préstamos y renovaciones, devolución en mostrador, sanciones por atraso con cobro automático desde la billetera institucional del CORE, avisos al estudiante y panel de la bibliotecaria.</div>
+<div class="nota"><b>Contenido:</b> recorrido visual por las <b>22 vistas del módulo</b> (20 pantallas + 2 contratos OpenAPI) con capturas en vivo, explicación de la arquitectura elegida e integraciones con el CORE (G10), el Backoffice (G8) y el Portal del Estudiante.</div>
+
+<h2>Parte 1 — Recorrido por las Vistas del Módulo (Capturas de Pantalla)</h2>
+
+<p>El módulo está publicado en dos versiones que comparten el mismo código:</p>
+<table>
+  <tr><th>Versión</th><th>URL</th><th>Contra qué corre</th></tr>
+  <tr><td><b>Integrada</b></td><td><code>https://asignia.app/uade-net/</code></td><td>CORE real de G10 (login, Gateway, billetera, eventos, webhooks) y Backoffice real de G8 (sedes, personas, multa). Base propia.</td></tr>
+  <tr><td><b>Demo</b></td><td><code>https://asignia.app/uade-net-demo/</code></td><td>CORE y Backoffice <b>simulados</b> incluidos en el repo (<code>core/</code>, <code>backoffice/</code>), que respetan los mismos contratos. Es lo que se levanta en local con <code>npm run dev</code>.</td></tr>
+</table>
+<p>Las capturas son de la versión demo, con datos de ejemplo cargados (préstamos vencidos, sanciones cobradas y pendientes, avisos sin leer). En local, las mismas rutas cuelgan de <code>http://localhost:3000</code>.</p>
+
+<h3>Cuentas de la demo</h3>
+<table>
+  <tr><th>Uso</th><th>Usuario</th><th>Contraseña</th></tr>
+  <tr><td>Estudiante (4 préstamos, sanción pendiente)</td><td><code>ana.garcia@uade.edu.ar</code></td><td><code>uade1234</code></td></tr>
+  <tr><td>Bibliotecaria (panel)</td><td><code>laura.fernandez@uade.edu.ar</code></td><td><code>uade1234</code></td></tr>
+  <tr><td>Estudiante sin saldo</td><td><code>camila.ruiz@uade.edu.ar</code></td><td><code>uade1234</code></td></tr>
+</table>
+<div class="nota">En la versión integrada se entra con las cuentas institucionales que da de alta el CORE (<code>test.estudiante@uade.edu.ar</code> con rol <code>STUDENT</code> y <code>test.biblioteca@uade.edu.ar</code> con rol <code>LIBRARIAN</code>). Sus contraseñas no figuran en el repositorio.</div>
+
+<!-- ================= GRUPO A ================= -->
+<div class="vista">
+<h2>Grupo A — Portal del Estudiante</h2>
+<p>Pantallas que usa el alumno (rol <code>STUDENT</code>). Todas piden sesión: sin token, la app manda al login y después vuelve a la pantalla pedida (<code>/login?next=...</code>).</p>
+
+<h3>1. Vista A1 — Login</h3>
+<p><b>Ruta:</b> <code>/login</code></p>
+<p><b>Qué muestra:</b> formulario de email y contraseña. El login lo resuelve el CORE (<code>POST /api/v1/auth/login</code>), no la Biblioteca. En la demo hay atajos para entrar como Ana o como Laura (solo aparecen con <code>NEXT_PUBLIC_DEMO=true</code>).</p>
+<figure><img src="capturas/A01-login.jpg"><figcaption>Vista A1 — Login</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>2. Vista A2 — Inicio del estudiante</h3>
+<p><b>Ruta:</b> <code>/inicio</code></p>
+<p><b>Qué muestra:</b> saludo con el resumen de la situación, contadores de préstamos activos, vencidos y sanciones (calculados en el backend con <code>GET /loans/stats</code> y <code>GET /penalties/stats</code>), los préstamos en curso con su estado, los avisos sin leer y la próxima devolución. Arriba, el selector de sede y la campana de notificaciones.</p>
+<figure><img src="capturas/A02-inicio.jpg"><figcaption>Vista A2 — Inicio</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>3. Vista A3 — Catálogo</h3>
+<p><b>Ruta:</b> <code>/catalogo</code></p>
+<p><b>Qué muestra:</b> el catálogo paginado (<code>GET /books</code>, con "Cargar más"), con búsqueda por título, autor o ISBN, filtro por categoría y por disponibilidad, y la cantidad de ejemplares disponibles en la sede elegida.</p>
+<figure><img src="capturas/A03-catalogo.jpg"><figcaption>Vista A3 — Catálogo</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>4. Vista A4 — Ficha del libro y solicitud de préstamo</h3>
+<p><b>Ruta:</b> <code>/catalogo/{isbn}</code></p>
+<p><b>Qué muestra:</b> portada, datos del título, stock por sede y el botón para pedir el préstamo (<code>POST /loans {isbn, siteId}</code>). La Biblioteca rechaza el pedido si el alumno tiene una multa impaga, si ya tiene ese título o si no quedan ejemplares (el último ejemplar se reserva con un bloqueo por fila en MariaDB).</p>
+<figure><img src="capturas/A04-libro.jpg"><figcaption>Vista A4 — Ficha del libro</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>5. Vista A5 — Mis préstamos</h3>
+<p><b>Ruta:</b> <code>/prestamos</code></p>
+<p><b>Qué muestra:</b> historial de préstamos del alumno con estado (En curso, Próximo a vencer, Vencido, Sancionado, Devuelto), sede, vencimiento y días de atraso. El estudiante solo ve los propios: si pide uno ajeno, la API responde 404.</p>
+<figure><img src="capturas/A05-prestamos.jpg"><figcaption>Vista A5 — Mis préstamos</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>6. Vista A6 — Detalle del préstamo y renovación</h3>
+<p><b>Ruta:</b> <code>/prestamos/{loanId}</code> (es el link al que lleva la notificación del CORE)</p>
+<p><b>Qué muestra:</b> código legible (<code>PRE-1001</code>), ejemplar, fechas, días restantes o de atraso, renovaciones usadas (máximo 2, de 3 días cada una) y, si corresponde, el link a la sanción. Un préstamo vencido no se puede renovar.</p>
+<figure><img src="capturas/A06-prestamo.jpg"><figcaption>Vista A6 — Detalle del préstamo</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>7. Vista A7 — Mis sanciones</h3>
+<p><b>Ruta:</b> <code>/sanciones</code></p>
+<p><b>Qué muestra:</b> las multas del alumno con monto, días de atraso y estado: <i>Cobrada</i> (se debitó sola del saldo) o <i>Pendiente</i> (no alcanzó el saldo y queda para pagar a mano).</p>
+<figure><img src="capturas/A07-sanciones.jpg"><figcaption>Vista A7 — Mis sanciones</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>8. Vista A8 — Detalle de la sanción</h3>
+<p><b>Ruta:</b> <code>/sanciones/{penaltyId}</code></p>
+<p><b>Qué muestra:</b> código (<code>SAN-00033</code>), libro, días de atraso, cálculo de la multa (base + diaria × (días − 7), según la tarifa de la sede) y estado. Si ya se cobró, muestra el <code>transactionId</code> del CORE; si está pendiente, el botón <i>Pagar</i>.</p>
+<figure><img src="capturas/A08-sancion.jpg"><figcaption>Vista A8 — Detalle de la sanción</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>9. Vista A9 — Pago de la sanción</h3>
+<p><b>Ruta:</b> <code>/sanciones/{penaltyId}/pago</code></p>
+<p><b>Qué muestra:</b> resumen de la multa, saldo institucional del alumno (leído del CORE con <code>GET /api/v1/wallets/me</code>) y el botón <i>Confirmar pago</i>, que llama a <code>POST /penalties/{id}/payments</code>. La Biblioteca debita en el CORE con la misma <code>Idempotency-Key</code> que usa el débito automático, así que un doble clic o un reintento nunca cobran dos veces. Sin saldo, el CORE responde <code>422 WALLET_INSUFFICIENT_FUNDS</code> y la pantalla lo explica.</p>
+<figure><img src="capturas/A09-pago.jpg"><figcaption>Vista A9 — Pago de la sanción</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>10. Vista A10 — Comprobante del préstamo</h3>
+<p><b>Ruta:</b> <code>/comprobante/{loanId}</code></p>
+<p><b>Qué muestra:</b> la pantalla a la que cae el alumno después de pedir un préstamo: datos del préstamo, legajo (del Backoffice), sede de retiro, fecha límite y el <b>código de retiro</b> que presenta en el mostrador. Se puede descargar.</p>
+<figure><img src="capturas/A10-comprobante.jpg"><figcaption>Vista A10 — Comprobante del préstamo</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>11. Vista A11 — Notificaciones</h3>
+<p><b>Ruta:</b> <code>/notificaciones</code></p>
+<p><b>Qué muestra:</b> avisos del alumno (préstamo próximo a vencer, vencido, sanción aplicada, multa debitada), con marcar como leído uno o todos. El aviso de sanción en el portal general lo arma el CORE a partir del evento <code>library.penalty.applied.v1</code> que publica la Biblioteca.</p>
+<figure><img src="capturas/A11-notificaciones.jpg"><figcaption>Vista A11 — Notificaciones</figcaption></figure>
+</div>
+
+<!-- ================= GRUPO B ================= -->
+<div class="vista">
+<h2>Grupo B — Panel Bibliotecario</h2>
+<p>Pantallas de la bibliotecaria (rol <code>LIBRARIAN</code>), bajo <code>/admin</code>. Un estudiante que intenta entrar recibe 403 desde la API.</p>
+
+<h3>12. Vista B1 — Panel bibliotecario</h3>
+<p><b>Ruta:</b> <code>/admin</code></p>
+<p><b>Qué muestra:</b> indicadores de la sede (títulos, ejemplares, disponibles, prestados, vencidos; <code>GET /indicators</code>), los préstamos vencidos con acceso directo a la devolución y la actividad reciente (<code>GET /activities</code>): sanciones generadas, altas de ejemplares, devoluciones.</p>
+<figure><img src="capturas/B01-panel.jpg"><figcaption>Vista B1 — Panel bibliotecario</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>13. Vista B2 — Catálogo (gestión)</h3>
+<p><b>Ruta:</b> <code>/admin/catalogo</code></p>
+<p><b>Qué muestra:</b> todos los títulos con su stock, filtro "tiene ejemplares en la sede" y accesos a editar el título o administrar sus ejemplares.</p>
+<figure><img src="capturas/B02-catalogo.jpg"><figcaption>Vista B2 — Catálogo (gestión)</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>14. Vista B3 — Alta de título</h3>
+<p><b>Ruta:</b> <code>/admin/catalogo/nuevo</code></p>
+<p><b>Qué muestra:</b> formulario de alta (<code>POST /books</code>) con validación de ISBN-10/ISBN-13 por dígito verificador, categoría y portada: se puede subir una imagen (el portal la achica a 900 px y la Biblioteca verifica el tipo por el contenido) o indicar una URL externa <code>https://</code>.</p>
+<figure><img src="capturas/B03-nuevo.jpg"><figcaption>Vista B3 — Alta de título</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>15. Vista B4 — Edición de título</h3>
+<p><b>Ruta:</b> <code>/admin/catalogo/{isbn}/editar</code></p>
+<p><b>Qué muestra:</b> los mismos campos que el alta (<code>PUT /books/{isbn}</code>), cambio o borrado de la portada (<code>PUT/DELETE /books/{isbn}/cover</code>) y baja lógica del título (<code>PATCH</code>).</p>
+<figure><img src="capturas/B04-editar.jpg"><figcaption>Vista B4 — Edición de título</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>16. Vista B5 — Ejemplares de un título</h3>
+<p><b>Ruta:</b> <code>/admin/catalogo/{isbn}/ejemplares</code></p>
+<p><b>Qué muestra:</b> los ejemplares físicos con su código, sede, ubicación y estado. El alta (<code>POST /books/{isbn}/copies</code>) exige una <b>sede activa del Backoffice</b> (<code>siteId</code> UUID).</p>
+<figure><img src="capturas/B05-ejemplares.jpg"><figcaption>Vista B5 — Ejemplares</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>17. Vista B6 — Stock por sede</h3>
+<p><b>Ruta:</b> <code>/admin/stock</code></p>
+<p><b>Qué muestra:</b> el inventario de la sede ejemplar por ejemplar, en una sola lista paginada (<code>GET /copies?siteId=</code>), con búsqueda y estado de cada copia.</p>
+<figure><img src="capturas/B06-stock.jpg"><figcaption>Vista B6 — Stock por sede</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>18. Vista B7 — Préstamos</h3>
+<p><b>Ruta:</b> <code>/admin/prestamos</code></p>
+<p><b>Qué muestra:</b> todos los préstamos de la sede con filtros por estado y búsqueda. El nombre, DNI y legajo de cada alumno vienen del Backoffice (<code>GET /internal/v1/users/{userId}</code>, con caché de 5 minutos); si el Backoffice no responde, la fila muestra "Estudiante no disponible" en lugar de fallar.</p>
+<figure><img src="capturas/B07-prestamos.jpg"><figcaption>Vista B7 — Préstamos</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>19. Vista B8 — Mostrador de devolución</h3>
+<p><b>Ruta:</b> <code>/admin/devolucion</code></p>
+<p><b>Qué muestra:</b> búsqueda por DNI, legajo, nombre, código de préstamo o de comprobante, y confirmación de la recepción física (<code>POST /loans/{id}/return</code>). Si el libro vuelve con más de 7 días de atraso, la devolución genera la sanción, intenta el débito automático y deja el evento en la outbox, todo en la misma transacción.</p>
+<figure><img src="capturas/B08-devolucion.jpg"><figcaption>Vista B8 — Mostrador de devolución</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>20. Vista B9 — Sanciones</h3>
+<p><b>Ruta:</b> <code>/admin/sanciones</code></p>
+<p><b>Qué muestra:</b> todas las sanciones de la sede, con contadores de cobradas y pendientes, monto, días de atraso y alumno.</p>
+<figure><img src="capturas/B09-sanciones.jpg"><figcaption>Vista B9 — Sanciones</figcaption></figure>
+</div>
+
+<!-- ================= GRUPO C ================= -->
+<div class="vista">
+<h2>Grupo C — Contratos OpenAPI / Swagger</h2>
+
+<h3>21. Vista C1 — Swagger de la API de la Biblioteca</h3>
+<p><b>URL local:</b> <code>http://localhost:4001/docs</code> (archivo <code>library/openapi.yaml</code>)</p>
+<p><b>Qué muestra:</b> todos los endpoints de la API pública de la Biblioteca, que se consume siempre por el Gateway del CORE. Los tipos del frontend se <b>generan</b> desde este archivo (<code>openapi-typescript</code>), así que un cambio de contrato rompe la compilación del portal en vez de romper en producción.</p>
+<figure><img src="capturas/C01-swagger.jpg"><figcaption>Vista C1 — Swagger de la API</figcaption></figure>
+</div>
+
+<div class="vista">
+<h3>22. Vista C2 — Swagger de Integraciones</h3>
+<p><b>URL local:</b> <code>http://localhost:4001/docs/integraciones</code> (archivo <code>library/openapi-integraciones.yaml</code>)</p>
+<p><b>Qué muestra:</b> en un solo lugar, lo que la Biblioteca <b>expone</b> a otros módulos por el Gateway, lo que <b>consume</b> del CORE y del Backoffice, y los <b>eventos</b> que publica y recibe, junto con la autenticación entre servicios y los links para el Portal del Estudiante.</p>
+<figure><img src="capturas/C02-swagger-integraciones.jpg"><figcaption>Vista C2 — Swagger de Integraciones</figcaption></figure>
+</div>
+
+<!-- ================= PARTE 2 ================= -->
+<div class="salto">
+<h2>Parte 2 — Explicación de la Arquitectura Elegida para la Biblioteca</h2>
+
+<h3>1. Rol del módulo dentro de UADEnet</h3>
+<p>La Biblioteca (Grupo 3) es un <b>módulo de dominio</b>: es dueña de los libros, los ejemplares físicos, los préstamos y las sanciones por atraso. Todo lo transversal lo delega:</p>
+<ul>
+  <li><b>Identidad y sesión</b> → CORE (G10). La Biblioteca no tiene usuarios ni contraseñas: confía en el JWT que valida el Gateway.</li>
+  <li><b>Dinero</b> → billetera del CORE. La Biblioteca no guarda saldos: pide débitos idempotentes.</li>
+  <li><b>Avisos al portal general y eventos</b> → bus de eventos del CORE.</li>
+  <li><b>Datos maestros</b> (sedes, personas, tarifa de la multa) → Backoffice (G8).</li>
+</ul>
+<p>Lo que sí resuelve la Biblioteca: catálogo con stock por sede, préstamo, renovación, devolución en mostrador, detección de atrasos, cálculo de la multa, su cobro y los indicadores de la bibliotecaria.</p>
+
+<h3>2. Diagrama General de Arquitectura</h3>
+<div class="diagrama">
+<svg viewBox="0 0 900 560" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Inter, sans-serif">
+  <defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3b4656"/></marker></defs>
+  <!-- franja clientes -->
+  <rect x="10" y="10" width="880" height="80" rx="8" fill="#eef3fa" stroke="#c9d6ea"/>
+  <text x="24" y="30" font-size="11" font-weight="700" fill="#1A2B4B">CLIENTES</text>
+  <rect x="60" y="40" width="330" height="38" rx="6" fill="#fff" stroke="#2D5DA1"/>
+  <text x="225" y="57" font-size="12" font-weight="700" text-anchor="middle" fill="#1A2B4B">Portal de la Biblioteca (Next.js 15)</text>
+  <text x="225" y="71" font-size="9.5" text-anchor="middle" fill="#5b6472">Estudiante · Bibliotecaria · TanStack Query</text>
+  <rect x="510" y="40" width="330" height="38" rx="6" fill="#fff" stroke="#2D5DA1"/>
+  <text x="675" y="57" font-size="12" font-weight="700" text-anchor="middle" fill="#1A2B4B">Portal del Estudiante (G1)</text>
+  <text x="675" y="71" font-size="9.5" text-anchor="middle" fill="#5b6472">links a préstamos y sanciones</text>
+  <!-- CORE -->
+  <rect x="10" y="115" width="880" height="95" rx="8" fill="#fff7e8" stroke="#e8c98a"/>
+  <text x="24" y="135" font-size="11" font-weight="700" fill="#8a5a00">CORE (G10) — real en Railway · simulado en core/</text>
+  <rect x="40" y="145" width="250" height="52" rx="6" fill="#fff" stroke="#c88a1a"/>
+  <text x="165" y="166" font-size="12" font-weight="700" text-anchor="middle" fill="#6b4500">Auth + API Gateway</text>
+  <text x="165" y="182" font-size="9.5" text-anchor="middle" fill="#5b6472">JWT RS256 · X-Core-Signature</text>
+  <rect x="325" y="145" width="250" height="52" rx="6" fill="#fff" stroke="#c88a1a"/>
+  <text x="450" y="166" font-size="12" font-weight="700" text-anchor="middle" fill="#6b4500">Billetera</text>
+  <text x="450" y="182" font-size="9.5" text-anchor="middle" fill="#5b6472">débitos idempotentes · by-reference</text>
+  <rect x="610" y="145" width="250" height="52" rx="6" fill="#fff" stroke="#c88a1a"/>
+  <text x="735" y="166" font-size="12" font-weight="700" text-anchor="middle" fill="#6b4500">Bus de eventos</text>
+  <text x="735" y="182" font-size="9.5" text-anchor="middle" fill="#5b6472">POST /events · webhooks firmados</text>
+  <!-- Biblioteca -->
+  <rect x="10" y="240" width="880" height="170" rx="8" fill="#ecf6f1" stroke="#a9d3bf"/>
+  <text x="24" y="404" font-size="11" font-weight="700" fill="#127453">BIBLIOTECA (G3) — library/ · Node 22 + Express 5 + TypeScript</text>
+  <rect x="40" y="254" width="170" height="120" rx="6" fill="#fff" stroke="#127453"/>
+  <text x="125" y="274" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0c4f39">http/</text>
+  <text x="125" y="292" font-size="9.5" text-anchor="middle" fill="#5b6472">rutas · validación zod</text>
+  <text x="125" y="306" font-size="9.5" text-anchor="middle" fill="#5b6472">JWT/JWKS · firma Gateway</text>
+  <text x="125" y="320" font-size="9.5" text-anchor="middle" fill="#5b6472">problem+json</text>
+  <text x="125" y="334" font-size="9.5" text-anchor="middle" fill="#5b6472">webhook HMAC</text>
+  <rect x="240" y="254" width="170" height="120" rx="6" fill="#fff" stroke="#127453"/>
+  <text x="325" y="274" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0c4f39">servicios/</text>
+  <text x="325" y="292" font-size="9.5" text-anchor="middle" fill="#5b6472">préstamos · sanciones</text>
+  <text x="325" y="306" font-size="9.5" text-anchor="middle" fill="#5b6472">catálogo · portadas</text>
+  <text x="325" y="320" font-size="9.5" text-anchor="middle" fill="#5b6472">detección de atrasos</text>
+  <text x="325" y="334" font-size="9.5" text-anchor="middle" fill="#5b6472">eventos (outbox)</text>
+  <rect x="440" y="254" width="170" height="120" rx="6" fill="#fff" stroke="#127453"/>
+  <text x="525" y="274" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0c4f39">dominio/</text>
+  <text x="525" y="292" font-size="9.5" text-anchor="middle" fill="#5b6472">reglas puras:</text>
+  <text x="525" y="306" font-size="9.5" text-anchor="middle" fill="#5b6472">plazos, renovación,</text>
+  <text x="525" y="320" font-size="9.5" text-anchor="middle" fill="#5b6472">monto de la multa,</text>
+  <text x="525" y="334" font-size="9.5" text-anchor="middle" fill="#5b6472">ISBN</text>
+  <rect x="640" y="254" width="220" height="120" rx="6" fill="#fff" stroke="#127453"/>
+  <text x="750" y="274" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0c4f39">integracion/ · datos/</text>
+  <text x="750" y="292" font-size="9.5" text-anchor="middle" fill="#5b6472">cliente CORE (token de servicio)</text>
+  <text x="750" y="306" font-size="9.5" text-anchor="middle" fill="#5b6472">cliente Backoffice HTTP</text>
+  <text x="750" y="320" font-size="9.5" text-anchor="middle" fill="#5b6472">consumidor AMQP</text>
+  <text x="750" y="334" font-size="9.5" text-anchor="middle" fill="#5b6472">Repositorio MariaDB / memoria</text>
+  <text x="750" y="348" font-size="9.5" text-anchor="middle" fill="#5b6472">migraciones versionadas</text>
+  <!-- abajo -->
+  <rect x="10" y="440" width="430" height="110" rx="8" fill="#f2f0fb" stroke="#cfc7ef"/>
+  <text x="24" y="460" font-size="11" font-weight="700" fill="#4b3a9c">PERSISTENCIA PROPIA</text>
+  <rect x="40" y="472" width="370" height="64" rx="6" fill="#fff" stroke="#6a55c8"/>
+  <text x="225" y="494" font-size="12" font-weight="700" text-anchor="middle" fill="#3c2c86">MariaDB 11.4 (privada del módulo)</text>
+  <text x="225" y="511" font-size="9.5" text-anchor="middle" fill="#5b6472">libros · ejemplares · préstamos · sanciones · sedes · tarifas</text>
+  <text x="225" y="525" font-size="9.5" text-anchor="middle" fill="#5b6472">eventos_salientes (outbox) · eventos_recibidos (inbox)</text>
+  <rect x="460" y="440" width="430" height="110" rx="8" fill="#fdf0f0" stroke="#efc2c2"/>
+  <text x="474" y="460" font-size="11" font-weight="700" fill="#9c2a2a">BACKOFFICE (G8) — real en Railway · simulado en backoffice/</text>
+  <rect x="490" y="472" width="370" height="64" rx="6" fill="#fff" stroke="#c84a4a"/>
+  <text x="675" y="494" font-size="12" font-weight="700" text-anchor="middle" fill="#7d1f1f">Datos maestros</text>
+  <text x="675" y="511" font-size="9.5" text-anchor="middle" fill="#5b6472">GET /internal/v1/sites · /users/{id} · /rates/library-late-fee</text>
+  <text x="675" y="525" font-size="9.5" text-anchor="middle" fill="#5b6472">eventos rate.changed · location.upserted</text>
+  <!-- flechas -->
+  <line x1="225" y1="78" x2="165" y2="143" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <line x1="640" y1="78" x2="292" y2="160" stroke="#3b4656" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#f)"/>
+  <line x1="165" y1="197" x2="125" y2="252" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <text x="70" y="232" font-size="9" fill="#3b4656">/api/v1/library/* + JWT</text>
+  <line x1="700" y1="252" x2="470" y2="199" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <text x="590" y="236" font-size="9" fill="#3b4656">débito</text>
+  <line x1="780" y1="252" x2="760" y2="199" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <text x="776" y="232" font-size="9" fill="#3b4656">penalty.applied</text>
+  <line x1="690" y1="199" x2="180" y2="252" stroke="#3b4656" stroke-width="1.1" stroke-dasharray="4 3" marker-end="url(#f)"/>
+  <text x="300" y="214" font-size="9" fill="#3b4656">webhook firmado (eventos del Backoffice)</text>
+  <line x1="700" y1="374" x2="300" y2="470" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <line x1="790" y1="374" x2="700" y2="470" stroke="#3b4656" stroke-width="1.4" marker-end="url(#f)"/>
+  <text x="755" y="430" font-size="9" fill="#3b4656">REST + token de servicio</text>
+</svg>
+</div>
+<p class="sub">Flechas llenas: llamadas síncronas. Punteadas: navegación entre portales y eventos asíncronos.</p>
+</div>
+
+<div class="salto">
+<h3>3. Decisiones Arquitectónicas Clave</h3>
+
+<h4>3.1. Monorepo con componentes que no se importan entre sí</h4>
+<p>El repositorio es un monorepo de npm workspaces con cuatro componentes: <code>frontend/</code>, <code>library/</code>, <code>core/</code> y <code>backoffice/</code>. Solo <code>frontend</code> y <code>library</code> son el módulo; <code>core</code> y <code>backoffice</code> son <b>simuladores</b> de los módulos de G10 y G8 que respetan sus contratos publicados (<code>/internal/v1/*</code>, <code>application/problem+json</code>, envelope de eventos, permisos del token de servicio).</p>
+<p><b>Justificación:</b> la Biblioteca se pudo desarrollar, probar y demostrar antes de que los otros grupos tuvieran sus servicios arriba. Como ningún componente importa código de otro (solo comparten contratos: <code>openapi.yaml</code>, <code>openapi-integraciones.yaml</code> y <code>docs/integracion.md</code>), pasar de los simuladores a los módulos reales fue cambiar variables de entorno (<code>CORE_URL</code>, <code>BACKOFFICE_SERVICE_URL</code>, credenciales), sin tocar código de negocio.</p>
+
+<h4>3.2. Capas dentro de la Biblioteca</h4>
+<ul>
+  <li><b><code>http/</code></b>: rutas Express, validación de entrada con zod, autenticación y permisos por rol, errores como <code>problem+json</code> y paginación por cursor.</li>
+  <li><b><code>servicios/</code></b>: casos de uso (pedir, renovar y devolver un préstamo; generar y cobrar una sanción; catálogo; portadas; sincronización de sedes).</li>
+  <li><b><code>dominio/</code></b>: reglas puras y testeables sin base ni red (plazo de 14 días, próximo a vencer con 3 días, renovación +3 días hasta 2 veces, multa desde el día 8, validación de ISBN).</li>
+  <li><b><code>datos/</code></b>: una interfaz <code>Repositorio</code> con dos implementaciones, MariaDB (producción) y en memoria (tests rápidos).</li>
+  <li><b><code>integracion/</code></b>: clientes del CORE y del Backoffice, verificador de JWT por JWKS y consumidor AMQP.</li>
+</ul>
+
+<h4>3.3. Persistencia: MariaDB privada, migraciones y reglas en la base</h4>
+<ul>
+  <li><b>Base privada</b>: ningún otro módulo la lee ni la escribe; se enteran de lo que pasa solo por la API y los eventos (no hay integración por base de datos).</li>
+  <li><b>Migraciones versionadas</b> en <code>library/src/datos/migraciones/</code> (001 a 006), registradas en <code>schema_migraciones</code> y aplicadas solas al arrancar con un <code>GET_LOCK</code> para que dos instancias no choquen. Una migración aplicada no se edita: los cambios van en una nueva.</li>
+  <li><b>Identificadores</b>: préstamos y sanciones usan UUID v4 entre sistemas (rutas, referencias de cobro, eventos) y un código legible (<code>PRE-1009</code>, <code>SAN-00032</code>) solo para personas.</li>
+  <li><b>Integridad en la base</b>: un préstamo abierto por ejemplar y uno por usuario y título, una sanción por préstamo, código de retiro único y claves foráneas compuestas. La concurrencia (el último ejemplar, un pago doble) se resuelve con <code>SELECT ... FOR UPDATE</code> y <code>SKIP LOCKED</code>, y hay tests contra MariaDB real que lo prueban.</li>
+</ul>
+
+<h4>3.4. Cobro de multas: débito automático e idempotente</h4>
+<ol>
+  <li>Cuando un préstamo llega al día 8 de atraso (job horario o devolución en el mostrador), se crea la sanción con el monto <b>base + diaria × (días − 7)</b> según la tarifa vigente de la sede, o la global si la sede no tiene propia.</li>
+  <li>En el mismo momento se intenta el débito en la billetera del CORE: <code>POST /internal/v1/wallets/{userId}/debits</code> con <code>Idempotency-Key</code> = UUID de la sanción y <code>externalReference = penalty/{id}</code>.</li>
+  <li>Respuestas: <code>201</code> → se guarda el <code>transactionId</code> y la sanción queda cobrada; <code>422 WALLET_INSUFFICIENT_FUNDS</code> → queda pendiente y el job la reintenta; <code>409 DUPLICATE_REFERENCE</code> → se adopta el cobro existente; timeout o <code>5xx</code> → antes de dar error se consulta <code>by-reference</code> para saber si el cobro llegó a hacerse.</li>
+  <li>El botón <i>Pagar</i> del alumno usa exactamente el mismo cobro, así que el pago manual y el automático nunca se duplican.</li>
+</ol>
+
+<h4>3.5. Eventos: outbox de salida e inbox de entrada</h4>
+<ul>
+  <li><b>Outbox</b>: el evento <code>library.penalty.applied.v1</code> se escribe en la tabla <code>eventos_salientes</code> <b>en la misma transacción</b> que la sanción. Un publicador cada 60 s lo manda a <code>POST /internal/v1/events</code> del CORE con el envelope completo (<code>specVersion</code>, <code>eventId</code>, <code>occurredAt</code>, <code>correlationId</code>, <code>actor</code>, <code>data</code>) e <code>Idempotency-Key = eventId</code>, con espera creciente entre reintentos. Un <code>4xx</code> deja el evento aparcado para revisar en lugar de reintentarlo sin fin.</li>
+  <li><b>Inbox</b>: los eventos que llegan (cambio de tarifa, ubicaciones) se deduplican por <code>eventId</code> en <code>eventos_recibidos</code>, dentro de la misma transacción que aplica el efecto. Llegan por <b>webhook</b> del CORE (lo que usa hoy la versión integrada) o por una <b>cola RabbitMQ</b> (lo que usa la simulación local, con DLQ <code>library.dlq</code> para mensajes inválidos).</li>
+</ul>
+
+<h4>3.6. Seguridad</h4>
+<ul>
+  <li><b>JWT del CORE validado localmente</b> con su JWKS: firma RS256, <code>iss</code>, <code>aud = uadenet</code> y vencimiento. Las claves se cachean y solo se refrescan ante un <code>kid</code> desconocido.</li>
+  <li><b>Firma del Gateway</b>: cada pedido trae <code>X-Core-Signature</code>, un HMAC-SHA256 de método, ruta, usuario, <code>X-Correlation-Id</code> y <code>X-Core-Timestamp</code>. Se compara en tiempo constante y se rechaza un timestamp de más de 5 minutos, así nadie puede llamar a la Biblioteca salteando el Gateway.</li>
+  <li><b>Permisos por rol</b> (<code>STUDENT</code>, <code>LIBRARIAN</code>) en cada ruta, y <b>datos propios</b>: un estudiante que pide un préstamo o una sanción ajena recibe 404, no 403, para no revelar que existe.</li>
+  <li><b>Webhooks entrantes</b> verificados por <i>challenge</i> y firma <code>X-UADEnet-Signature: sha256=&lt;hmac&gt;</code> sobre el cuerpo crudo.</li>
+  <li><b>Portadas</b>: el tipo de archivo se verifica por el contenido (no por la extensión) y las imágenes se sirven autenticadas.</li>
+  <li><b>Secretos</b> solo en <code>.env</code> (fuera del repositorio). Los <code>.env.example</code> traen valores de desarrollo que solo sirven en local.</li>
+</ul>
+
+<h4>3.7. Frontend</h4>
+<p>Next.js 15 con React 19 y Tailwind 4. Los datos se piden con TanStack Query (caché que se vacía en cada login y logout) y los tipos se generan desde el OpenAPI de la Biblioteca. El portal solo habla con el CORE: el login, la billetera y todas las rutas de la Biblioteca pasan por el Gateway. El refresh de sesión usa la cookie <code>HttpOnly; Secure; SameSite=None</code> del CORE con <code>credentials: 'include'</code>. Por debajo de 1024 px el menú pasa a drawer y por debajo de 768 px las tablas se apilan como tarjetas.</p>
+</div>
+
+<!-- ================= PARTE 3 ================= -->
+<div class="salto">
+<h2>4. Integraciones con Otros Módulos y Servicios</h2>
+
+<h3>4.1. CORE (Grupo 10)</h3>
+<table>
+  <tr><th>Canal</th><th>Dirección</th><th>Detalle</th></tr>
+  <tr><td>Gateway HTTP</td><td>CORE → Biblioteca</td><td>El portal llama a <code>/api/v1/library/*</code>; el CORE valida el JWT, reescribe la ruta a <code>/api/v1/*</code> y reenvía con <code>X-User-Id</code>, <code>X-User-Roles</code>, <code>X-Correlation-Id</code>, <code>X-Core-Timestamp</code> y <code>X-Core-Signature</code>.</td></tr>
+  <tr><td>Token de servicio</td><td>Biblioteca → CORE</td><td><code>POST /internal/v1/service-auth/token</code> con las credenciales de <code>library-service</code> (permisos <code>events:publish</code>, <code>wallet:debit:any</code>, <code>webhooks:manage</code>, <code>backoffice:read</code>, <code>backoffice:people:read</code>). Se cachea hasta que vence y se renueva ante un 401.</td></tr>
+  <tr><td>Billetera</td><td>Biblioteca → CORE</td><td>Débito idempotente de multas y conciliación por <code>by-reference</code> (ver 3.4).</td></tr>
+  <tr><td>Eventos</td><td>Biblioteca → CORE</td><td><code>library.penalty.applied.v1</code> por <code>POST /internal/v1/events</code>. El CORE deriva la notificación "Library penalty applied" al alumno.</td></tr>
+  <tr><td>Webhooks</td><td>CORE → Biblioteca</td><td>Dos suscripciones activas (<code>backoffice.rate.changed.v1</code> y <code>backoffice.location.upserted.v1</code>) hacia <code>/internal/v1/eventos</code>, creadas con <code>npm run suscribir:eventos</code>.</td></tr>
+</table>
+
+<h3>4.2. Backoffice (Grupo 8)</h3>
+<table>
+  <tr><th>Dato</th><th>Endpoint</th><th>Cuándo se lee</th><th>Si no responde</th></tr>
+  <tr><td>Sedes</td><td><code>GET /internal/v1/sites</code></td><td>Al arrancar y cada 10 min</td><td>Copia local en la tabla <code>sedes</code></td></tr>
+  <tr><td>Persona (nombre, DNI, legajo)</td><td><code>GET /internal/v1/users/{userId}</code></td><td>Al mostrar listados y en el mostrador; caché de 5 min</td><td>"Estudiante no disponible"</td></tr>
+  <tr><td>Multa por atraso</td><td><code>GET /internal/v1/rates/library-late-fee</code></td><td>Al arrancar, cada 10 min y por evento</td><td>Tarifas guardadas en <code>tarifas_multa</code></td></tr>
+</table>
+<p>Las llamadas van directo (sin Gateway) con el token de servicio del CORE. El Backoffice permite 120 pedidos por minuto por módulo; la caché de personas evita llegar al límite.</p>
+
+<h3>4.3. Portal del Estudiante</h3>
+<p>El portal general y la notificación del CORE llevan al alumno a pantallas de la Biblioteca con links estables por UUID: <code>/prestamos/{loanId}</code>, <code>/sanciones/{penaltyId}</code>, <code>/sanciones/{penaltyId}/pago</code> y <code>/comprobante/{loanId}</code>. Si un portal prefiere mostrar los datos él mismo, puede llamar a la API por el Gateway con el JWT del alumno.</p>
+
+<h3>4.4. Infraestructura y despliegue</h3>
+<ul>
+  <li><b>Local:</b> <code>docker compose up -d</code> levanta MariaDB 11.4 y RabbitMQ 3.13; <code>npm run dev</code> levanta frontend (:3000), CORE simulado (:4000), Biblioteca (:4001) y Backoffice simulado (:4002). La Biblioteca crea las tablas y carga la demo sola la primera vez. Instrucciones completas en el <code>README.md</code>.</li>
+  <li><b>Publicado:</b> VPS con nginx como proxy inverso y PM2. Dos instancias de la Biblioteca con bases separadas: la integrada (CORE y Backoffice reales) en <code>/uade-net/</code> y la demo (simuladores) en <code>/uade-net-demo/</code>. La API de la integrada se expone en <code>/uade-net/biblioteca-api/</code> para que la alcancen el Gateway y los webhooks del CORE.</li>
+  <li><b>Observabilidad:</b> logs JSON con pino; <code>X-Correlation-Id</code> viaja del Gateway a la Biblioteca y de ahí al CORE, así un caso se sigue de punta a punta. Probes <code>/health/live</code> y <code>/health/ready</code>.</li>
+</ul>
+
+<h3>4.5. Estado de la integración (probado contra los módulos reales)</h3>
+<table>
+  <tr><th>Qué</th><th>Resultado</th></tr>
+  <tr><td>Login, refresh con cookie y logout contra el CORE real</td><td>OK</td></tr>
+  <tr><td>Gateway del CORE → Biblioteca, con JWT (JWKS) y <code>X-Core-Signature</code></td><td>OK (<code>/books</code>, <code>/me</code>, <code>/indicators</code>, <code>/sites</code>, <code>/rules</code>)</td></tr>
+  <tr><td>Débito idempotente, <code>by-reference</code> y publicación de evento sin duplicar</td><td>OK</td></tr>
+  <tr><td>Circuito completo del estudiante: préstamo, renovación, devolución tardía, sanción de $5.500, débito automático real y notificación generada por el CORE</td><td>OK</td></tr>
+  <tr><td>Backoffice real: sedes (Recoleta, Monserrat, Pilar), multa global y propia de Pilar, fichas de personas</td><td>OK</td></tr>
+  <tr><td>Webhooks del CORE con eventos del Backoffice</td><td>Activos</td></tr>
+</table>
+
+<h3>4.6. Calidad</h3>
+<p>Tests automáticos: Biblioteca 163 (incluidos los que corren contra MariaDB real: concurrencia del último ejemplar, pago doble, migraciones), CORE simulado 24 y frontend 8 (vitest). Typecheck en todos los workspaces con <code>npm run typecheck</code>.</p>
+</div>
+
+</body>
+</html>

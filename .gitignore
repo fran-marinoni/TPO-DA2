@@ -15,3 +15,12 @@ next-env.d.ts
 # monorepo
 **/node_modules
 **/.next
+
+# archivos subidos por los usuarios (portadas)
+library/archivos/
+
+# builds de los servicios Node
+**/dist/
+
+# builds paralelos del frontend (demo y CORE real)
+.next-*/

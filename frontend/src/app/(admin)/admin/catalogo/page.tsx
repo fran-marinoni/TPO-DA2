@@ -10,9 +10,11 @@ import { CategoriaPill, Pill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados, TablaDatos } from "@/components/ui/Tabla";
 import { getBooks, setBookActivo } from "@/lib/api/books";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { useApi } from "@/lib/api/useApi";
+import { useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
+import { useSedes } from "@/lib/referencias";
+import { useBusqueda } from "@/lib/useBusqueda";
 import { mensajeDeError } from "@/lib/api/errors";
-import { SEDES } from "@/lib/domain/rules";
 import type { BookWithStock, SedeId } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -26,7 +28,7 @@ import type { BookWithStock, SedeId } from "@/lib/domain/types";
 type FiltroSede = SedeId | "todas";
 
 export default function GestionCatalogo() {
-  const [q, setQ] = useState("");
+  const { texto: q, setTexto: setQ, consulta } = useBusqueda();
   const [sede, setSede] = useState<FiltroSede>("todas");
   const [error, setError] = useState<string | null>(null);
   const [aConfirmar, setAConfirmar] = useState<BookWithStock | null>(null);
@@ -34,13 +36,14 @@ export default function GestionCatalogo() {
 
   // Se listan tambien los titulos inactivos: esta pantalla es la que
   // permite reactivarlos.
-  const { datos, error: errorCarga } = useApi(
-    () => getBooks({ q, incluirInactivos: true }),
-    [q],
-  );
-  // El backend no filtra titulos por sede (solo cuenta stock), asi que se
-  // acota aca a los que tienen ejemplares libres en la sede elegida.
-  const libros = (datos ?? []).filter((l) => sede === "todas" || l.porSede[sede] > 0);
+  // La sede filtra en el backend por "tiene ejemplares en esa sede" (no por disponibles):
+  // un titulo con todo prestado sigue apareciendo en su sede.
+  const filtro = { q: consulta, incluirInactivos: true, conEjemplaresEn: sede === "todas" ? undefined : sede };
+  const lista = useListado(["libros", "gestion", filtro], (cursor) => getBooks(filtro, cursor));
+  const { sedes } = useSedes();
+  const datos = lista.items;
+  const errorCarga = lista.error;
+  const libros = datos ?? [];
 
   /** Baja logica del titulo, una vez confirmada en el modal. */
   async function darDeBaja(libro: BookWithStock) {
@@ -89,7 +92,7 @@ export default function GestionCatalogo() {
             onChange={setSede}
             opciones={[
               { id: "todas", etiqueta: "Todas" },
-              ...SEDES.map((s) => ({ id: s.id as FiltroSede, etiqueta: s.nombre })),
+              ...(sedes ?? []).map((s) => ({ id: s.id as FiltroSede, etiqueta: s.nombre })),
             ]}
           />
           <BotonLink
@@ -219,6 +222,7 @@ export default function GestionCatalogo() {
             />
           </Card>
           )}
+          <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
         </div>
       </Contenido>
 

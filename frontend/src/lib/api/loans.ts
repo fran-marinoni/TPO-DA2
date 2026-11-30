@@ -1,18 +1,22 @@
 import type { Activity, Loan, LoanView, Penalty, SedeId } from "@/lib/domain/types";
 import {
   aActividad,
+  aPagina,
   aPrestamo,
   aSancion,
   aVistaPrestamo,
   type ActivityDto,
   type LoanDto,
   type LoanDtoSimple,
+  type Pagina,
   type PenaltyDtoSimple,
 } from "./adaptadores";
+import type { components } from "./esquema";
 import { consulta, pedir } from "./http";
 
 /* ---------------------------------------------------------------
-   GET  /api/v1/library/loans
+   GET  /api/v1/library/loans          (paginado)
+   GET  /api/v1/library/loans/stats    (cantidades por estado)
    POST /api/v1/library/loans
    POST /api/v1/library/loans/{id}/renew
    POST /api/v1/library/loans/{id}/return
@@ -20,40 +24,43 @@ import { consulta, pedir } from "./http";
    --------------------------------------------------------------- */
 
 export interface FiltroPrestamos {
-  /** Busca por ID de prestamo, DNI, legajo, nombre, titulo, ISBN o comprobante. */
+  /** Busca por codigo de prestamo, DNI, legajo, nombre, titulo, ISBN o codigo de retiro. */
   q?: string;
   estado?: "activos" | "vencidos" | "devueltos" | "todos";
   sede?: SedeId | "todas";
+  limite?: number;
 }
 
 const ESTADO = { activos: "active", vencidos: "overdue", devueltos: "returned", todos: "all" } as const;
 
-export async function getLoans(
-  filtro: FiltroPrestamos = {},
-): Promise<LoanView[]> {
-  const { q, estado, sede } = filtro;
-  const lista = await pedir<LoanDto[]>(
-    "GET",
-    `/loans${consulta({
-      q: q?.trim(),
-      status: estado && ESTADO[estado],
-      siteId: sede === "todas" ? undefined : sede,
-    })}`,
-  );
-  return lista.map(aVistaPrestamo);
+const parametros = ({ q, estado, sede, limite }: FiltroPrestamos, cursor?: string) =>
+  consulta({
+    q: q?.trim(),
+    status: estado && ESTADO[estado],
+    siteId: sede === "todas" ? undefined : sede,
+    limit: limite === undefined ? undefined : String(limite),
+    cursor,
+  });
+
+export async function getLoans(filtro: FiltroPrestamos = {}, cursor?: string): Promise<Pagina<LoanView>> {
+  return aPagina(await pedir<components["schemas"]["LoanPage"]>("GET", `/loans${parametros(filtro, cursor)}`), aVistaPrestamo);
+}
+
+export interface ConteoPrestamos { activos: number; vencidos: number; devueltos: number; todos: number }
+
+/** Cantidades por estado para la misma busqueda (pestanas y badges), calculadas en el backend. */
+export async function getLoanStats(filtro: Omit<FiltroPrestamos, "estado" | "limite"> = {}): Promise<ConteoPrestamos> {
+  const c = await pedir<components["schemas"]["LoanStats"]>("GET", `/loans/stats${parametros(filtro)}`);
+  return { activos: c.active, vencidos: c.overdue, devueltos: c.returned, todos: c.all };
 }
 
 export async function getLoan(id: string): Promise<LoanView> {
   return aVistaPrestamo(await pedir<LoanDto>("GET", `/loans/${encodeURIComponent(id)}`));
 }
 
-export async function getOverdueLoans(): Promise<LoanView[]> {
-  return getLoans({ estado: "vencidos" });
-}
-
 /** Actividad reciente del panel del bibliotecario. */
-export async function getActividad(): Promise<Activity[]> {
-  return (await pedir<ActivityDto[]>("GET", "/activities")).map(aActividad);
+export async function getActividad(limite = 20): Promise<Activity[]> {
+  return (await pedir<ActivityDto[]>("GET", `/activities?limit=${limite}`)).map(aActividad);
 }
 
 /**

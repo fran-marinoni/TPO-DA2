@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCategorias, useSedes } from "@/lib/referencias";
+import { useEffect, useRef, useState } from "react";
 import { Boton, BotonLink } from "@/components/ui/Boton";
 import { Aviso } from "@/components/ui/Card";
 import {
@@ -11,15 +12,10 @@ import {
   GrillaCampos,
 } from "@/components/ui/Form";
 import { Portada } from "@/components/ui/Portada";
+import type { CambioPortada } from "@/lib/api/books";
 import { mensajeDeError } from "@/lib/api/errors";
-import {
-  CATEGORIAS,
-  SEDES,
-  validarAnio,
-  validarCantidad,
-  validarIsbn,
-  validarObligatorio,
-} from "@/lib/domain/rules";
+import { prepararPortada, TIPOS_ACEPTADOS } from "@/lib/imagen";
+import { validarAnio, validarCantidad, validarIsbn, validarObligatorio } from "@/lib/validacion";
 import type { Categoria, SedeId } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -36,7 +32,8 @@ import type { Categoria, SedeId } from "@/lib/domain/types";
    mockup 16 muestra sobre el ISBN.
    --------------------------------------------------------------- */
 
-export const CATEGORIA_INICIAL: Categoria = CATEGORIAS[0];
+/** Sin categoria elegida: las validas las da la API y hay que elegir una. */
+export const CATEGORIA_INICIAL: Categoria = "";
 
 /** Valores del formulario: todo texto, como lo maneja un input. */
 export interface ValoresLibro {
@@ -62,6 +59,8 @@ export interface DatosLibro {
   sede: SedeId;
   cantidad: number;
   descripcion: string;
+  /** Que hacer con la portada; se aplica despues de guardar la ficha. */
+  portada: CambioPortada;
 }
 
 type Campos = keyof ValoresLibro;
@@ -73,6 +72,7 @@ export function FormularioLibro({
   bajada,
   textoGuardar,
   avisoExtra,
+  portadaActual = null,
   onGuardar,
 }: {
   /** "alta" pide ISBN, sede y cantidad; "edicion" deshabilita el ISBN. */
@@ -82,14 +82,19 @@ export function FormularioLibro({
   textoGuardar: string;
   /** Bloque opcional sobre las acciones, como la nota de la pantalla 17. */
   avisoExtra?: React.ReactNode;
+  /** portadaUrl actual del libro (edicion). */
+  portadaActual?: string | null;
   onGuardar: (datos: DatosLibro) => Promise<void>;
 }) {
   const esAlta = modo === "alta";
+  const categorias = useCategorias(true);
+  const { sedes } = useSedes();
 
   const [valores, setValores] = useState<ValoresLibro>(inicial);
   const [errores, setErrores] = useState<Errores>({});
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const [portada, setPortada] = useState<CambioPortada>({ tipo: "ninguno" });
 
   /** Valida un solo campo. Devuelve null cuando el campo esta bien. */
   function validar(campo: Campos, valores: ValoresLibro): string | null {
@@ -102,6 +107,8 @@ export function FormularioLibro({
         return esAlta ? validarIsbn(valores.isbn) : null;
       case "anio":
         return validarAnio(valores.anio);
+      case "categoria":
+        return valores.categoria ? null : "Elegí una categoría.";
       case "cantidad":
         return esAlta ? validarCantidad(valores.cantidad) : null;
       default:
@@ -111,8 +118,8 @@ export function FormularioLibro({
 
   /** Campos que participan de la validacion, segun el modo. */
   const validables: Campos[] = esAlta
-    ? ["titulo", "autor", "isbn", "anio", "cantidad"]
-    : ["titulo", "autor", "anio"];
+    ? ["titulo", "autor", "isbn", "anio", "categoria", "cantidad"]
+    : ["titulo", "autor", "anio", "categoria"];
 
   function cambiar<C extends Campos>(campo: C, valor: ValoresLibro[C]) {
     const siguientes = { ...valores, [campo]: valor };
@@ -156,6 +163,7 @@ export function FormularioLibro({
         sede: valores.sede,
         cantidad: Number(valores.cantidad),
         descripcion: valores.descripcion,
+        portada,
       });
     } catch (e) {
       setError(mensajeDeError(e));
@@ -230,10 +238,11 @@ export function FormularioLibro({
             label="Categoría"
             value={valores.categoria}
             onChange={(e) => cambiar("categoria", e.target.value as Categoria)}
-            opciones={CATEGORIAS.map((categoria) => ({
-              valor: categoria,
-              etiqueta: categoria,
-            }))}
+            opciones={[
+              ...(valores.categoria ? [] : [{ valor: "", etiqueta: "Elegí una categoría" }]),
+              ...(categorias ?? []).map((categoria) => ({ valor: categoria, etiqueta: categoria })),
+            ]}
+            error={errores.categoria}
           />
 
           {esAlta && (
@@ -242,7 +251,7 @@ export function FormularioLibro({
                 label="Sede asignada"
                 value={valores.sede}
                 onChange={(e) => cambiar("sede", e.target.value as SedeId)}
-                opciones={SEDES.map((sede) => ({
+                opciones={(sedes ?? []).map((sede) => ({
                   valor: sede.id,
                   etiqueta: `${sede.nombre} (${sede.ciudad})`,
                 }))}
@@ -273,7 +282,7 @@ export function FormularioLibro({
         </GrillaCampos>
       </div>
 
-      <CampoPortada titulo={valores.titulo} isbn={valores.isbn} />
+      <CampoPortada titulo={valores.titulo} actual={portadaActual} cambio={portada} onCambio={setPortada} />
 
       {avisoExtra && <div className="mt-4">{avisoExtra}</div>}
 
@@ -298,21 +307,106 @@ export function FormularioLibro({
 }
 
 /**
- * Recuadro de portada del mockup.
- *
- * No hay upload de archivos: mostramos la portada que exista para el ISBN o,
- * si no hay, un recuadro con el titulo, y lo aclaramos.
+ * Recuadro de portada del mockup: subir una imagen, pegar una URL externa o
+ * quitar la actual. No se manda nada hasta que se guarda el formulario.
  */
-function CampoPortada({ titulo, isbn }: { titulo: string; isbn: string }) {
+function CampoPortada({
+  titulo,
+  actual,
+  cambio,
+  onCambio,
+}: {
+  titulo: string;
+  actual: string | null;
+  cambio: CambioPortada;
+  onCambio: (c: CambioPortada) => void;
+}) {
+  const entrada = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [procesando, setProcesando] = useState(false);
+  const [mostrarUrl, setMostrarUrl] = useState(false);
+  const [vistaPrevia, setVistaPrevia] = useState<string>();
+
+  // La vista previa de un archivo es un blob: URL que hay que liberar.
+  useEffect(() => {
+    if (cambio.tipo !== "archivo") return setVistaPrevia(undefined);
+    const u = URL.createObjectURL(cambio.imagen);
+    setVistaPrevia(u);
+    return () => URL.revokeObjectURL(u);
+  }, [cambio]);
+
+  const urlMostrada =
+    cambio.tipo === "archivo" ? vistaPrevia
+    : cambio.tipo === "url" ? cambio.url
+    : cambio.tipo === "quitar" ? null
+    : actual;
+  const hayPortada = Boolean(urlMostrada);
+
+  async function elegirArchivo(archivo: File | undefined) {
+    if (!archivo) return;
+    setError(null);
+    setProcesando(true);
+    try {
+      onCambio({ tipo: "archivo", imagen: await prepararPortada(archivo) });
+      setMostrarUrl(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setProcesando(false);
+      if (entrada.current) entrada.current.value = "";
+    }
+  }
+
   return (
     <div className="mt-4">
       <p className="mb-1.5 text-xs font-semibold text-grafito">Portada</p>
-      <div className="flex items-center gap-4 rounded-[10px] border border-dashed border-borde-fuerte bg-[#FBFCFD] px-4 py-3.5">
-        <Portada titulo={titulo || "Sin título"} tamano="sm" isbn={isbn} />
-        <p className="text-xs leading-relaxed text-tenue">
-          Si hay una imagen de portada para este ISBN, se muestra. Si no, el
-          catálogo usa un recuadro con el título.
-        </p>
+      <div className="flex flex-wrap items-center gap-4 rounded-[10px] border border-dashed border-borde-fuerte bg-[#FBFCFD] px-4 py-3.5">
+        <Portada titulo={titulo || "Sin título"} tamano="sm" url={urlMostrada} />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs leading-relaxed text-tenue">
+            {cambio.tipo === "archivo" ? "Imagen lista: se sube al guardar."
+              : cambio.tipo === "url" ? "Se usará la imagen de esa URL al guardar."
+              : cambio.tipo === "quitar" ? "La portada se quita al guardar."
+              : hayPortada ? "Portada actual del título."
+              : "Sin portada: el catálogo muestra un recuadro con el título."}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              ref={entrada}
+              type="file"
+              accept={TIPOS_ACEPTADOS}
+              className="sr-only"
+              id="archivo-portada"
+              onChange={(e) => void elegirArchivo(e.target.files?.[0])}
+            />
+            <Boton type="button" variante="contorno" tamano="chico" cargando={procesando}
+              onClick={() => entrada.current?.click()}>
+              Subir imagen
+            </Boton>
+            <Boton type="button" variante="texto" tamano="chico" onClick={() => setMostrarUrl((v) => !v)}>
+              Usar una URL
+            </Boton>
+            {(hayPortada || cambio.tipo !== "ninguno") && (
+              <Boton type="button" variante="texto" tamano="chico"
+                onClick={() => { onCambio(actual ? { tipo: "quitar" } : { tipo: "ninguno" }); setMostrarUrl(false); setError(null); }}>
+                {cambio.tipo === "ninguno" ? "Quitar portada" : actual ? "Quitar portada" : "Descartar"}
+              </Boton>
+            )}
+          </div>
+          {mostrarUrl && (
+            <div className="mt-2">
+              <Campo
+                type="url"
+                inputMode="url"
+                label="URL de la imagen"
+                value={cambio.tipo === "url" ? cambio.url : ""}
+                onChange={(e) => onCambio(e.target.value.trim() ? { tipo: "url", url: e.target.value } : { tipo: "ninguno" })}
+                placeholder="https://covers.openlibrary.org/b/isbn/9780132350884-L.jpg"
+              />
+            </div>
+          )}
+          {error && <p className="mt-2 text-xs text-rojo" role="alert">{error}</p>}
+        </div>
       </div>
     </div>
   );

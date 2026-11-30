@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uadenet.local/contracts/events/event-envelope.schema.json",
+  "title": "UADEnet Event Envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["specVersion", "eventId", "eventType", "source", "occurredAt", "subject", "correlationId", "actor", "data"],
+  "properties": {
+    "specVersion": { "const": "1.0" },
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "type": "string", "pattern": "^[a-z]+\\.[a-z-]+\\.[a-z-]+\\.v[1-9][0-9]*$" },
+    "source": { "enum": ["core", "student", "teacher", "library", "dining", "store", "events", "analytics", "backoffice", "academic"] },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "subject": { "type": "string", "minLength": 3 },
+    "correlationId": { "type": "string", "format": "uuid" },
+    "causationId": { "type": ["string", "null"], "format": "uuid" },
+    "actor": { "type": "object", "additionalProperties": false, "required": ["type", "id"], "properties": { "type": { "enum": ["user", "service", "system"] }, "id": { "type": "string" } } },
+    "data": { "type": "object" }
+  }
+}

@@ -3,7 +3,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 export interface Lector {
   id: string; nombre: string; email: string; legajo: string; dni: string;
-  rol: "estudiante" | "bibliotecario"; sedeDefault: string; iniciales: string; etiqueta: string;
+  rol: "estudiante" | "bibliotecario"; /** siteId del Backoffice. */ sedeDefault: string; iniciales: string; etiqueta: string;
 }
 
 export const LECTORES: Lector[] = [
@@ -14,7 +14,7 @@ export const LECTORES: Lector[] = [
     legajo: "1102345",
     dni: "41.222.333",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01",
     iniciales: "AG",
     etiqueta: "Estudiante",
   },
@@ -25,7 +25,7 @@ export const LECTORES: Lector[] = [
     legajo: "9000112",
     dni: "33.654.120",
     rol: "bibliotecario",
-    sedeDefault: "monserrat",
+    sedeDefault: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01",
     iniciales: "LF",
     etiqueta: "Bibliotecaria",
   },
@@ -36,7 +36,7 @@ export const LECTORES: Lector[] = [
     legajo: "1104871",
     dni: "42.118.904",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01",
     iniciales: "MS",
     etiqueta: "Estudiante",
   },
@@ -47,7 +47,7 @@ export const LECTORES: Lector[] = [
     legajo: "1103662",
     dni: "40.877.215",
     rol: "estudiante",
-    sedeDefault: "pinamar",
+    sedeDefault: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a03",
     iniciales: "JP",
     etiqueta: "Estudiante",
   },
@@ -58,7 +58,7 @@ export const LECTORES: Lector[] = [
     legajo: "1105230",
     dni: "43.009.517",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: "8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01",
     iniciales: "CR",
     etiqueta: "Estudiante",
   },

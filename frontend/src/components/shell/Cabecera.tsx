@@ -1,8 +1,9 @@
 "use client";
 
+import { useSedes } from "@/lib/referencias";
+
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { SEDES } from "@/lib/domain/rules";
 import type { SedeId } from "@/lib/domain/types";
 import { useUsuarioActual } from "@/lib/api/sesion";
 import { elegirSede, useSedeActiva } from "@/lib/sedeActiva";
@@ -101,19 +102,24 @@ function BotonMenu() {
   );
 }
 
-/** Pill "Sede: Monserrat" del mockup, convertida en selector real. */
-export function SelectorSede() {
+/**
+ * Pill "Sede: Monserrat" del mockup, convertida en selector real.
+ * En la cabecera se oculta en mobile (no entra junto al título); ahí lo
+ * muestra el drawer del menú (ver AppShell).
+ */
+export function SelectorSede({ className = "hidden sm:block" }: { className?: string }) {
   const sedeActiva = useSedeActiva();
+  const { sedes } = useSedes();
 
   return (
-    <label className="relative hidden shrink-0 sm:block">
+    <label className={`relative shrink-0 ${className}`}>
       <span className="sr-only">Sede activa</span>
       <select
         value={sedeActiva}
         onChange={(e) => elegirSede(e.target.value as SedeId)}
-        className="cursor-pointer appearance-none rounded-full border border-borde-fuerte bg-white py-2 pl-4 pr-8 text-[13px] text-grafito hover:border-secundario"
+        className="w-full cursor-pointer appearance-none rounded-full border border-borde-fuerte bg-white py-2 pl-4 pr-8 text-[13px] text-grafito hover:border-secundario"
       >
-        {SEDES.map((sede) => (
+        {(sedes ?? []).map((sede) => (
           <option key={sede.id} value={sede.id}>
             Sede: {sede.nombre}
           </option>

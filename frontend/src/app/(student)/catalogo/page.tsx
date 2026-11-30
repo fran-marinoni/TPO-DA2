@@ -1,5 +1,7 @@
 "use client";
 
+import { useCategorias, useSedes } from "@/lib/referencias";
+import { CargarMas } from "@/components/ui/CargarMas";
 import { useState } from "react";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { BotonNotificaciones } from "@/components/shell/PanelNotificaciones";
@@ -16,9 +18,10 @@ import {
 import { Portada } from "@/components/ui/Portada";
 import { CategoriaPill, Disponibilidad } from "@/components/ui/StatusPill";
 import { Mono, SinResultados } from "@/components/ui/Tabla";
-import { getBooks, getCategorias } from "@/lib/api/books";
-import { useApi } from "@/lib/api/useApi";
-import { nombreSede, SEDES } from "@/lib/domain/rules";
+import { getBooks } from "@/lib/api/books";
+import { useListado } from "@/lib/api/consultas";
+import { useBusqueda } from "@/lib/useBusqueda";
+import { nombreSede } from "@/lib/referencias";
 import type { SedeId } from "@/lib/domain/types";
 import { useSedeActiva } from "@/lib/sedeActiva";
 
@@ -40,34 +43,28 @@ const ORDENES: Opcion<Orden>[] = [
 export default function Catalogo() {
   const sedeActiva = useSedeActiva();
 
-  const [texto, setTexto] = useState("");
+  const { texto, setTexto, consulta } = useBusqueda();
   const [sede, setSede] = useState<SedeId>(sedeActiva);
   const [soloStock, setSoloStock] = useState(false);
   const [categoria, setCategoria] = useState("todas");
   const [orden, setOrden] = useState<Orden>("recientes");
 
-  const opcionesSede: Opcion<SedeId>[] = SEDES.map((s) => ({
+  const { sedes } = useSedes();
+  const opcionesSede: Opcion<SedeId>[] = (sedes ?? []).map((s) => ({
     id: s.id,
     etiqueta: s.nombre,
   }));
 
-  const { datos: categorias } = useApi(() => getCategorias(), []);
+  const categorias = useCategorias();
   const opcionesCategoria: Opcion<string>[] = [
     { id: "todas", etiqueta: "Todas" },
     ...(categorias ?? []).map((c) => ({ id: c, etiqueta: c })),
   ];
 
-  const { datos, error } = useApi(
-    () =>
-      getBooks({
-        q: texto,
-        sede,
-        categoria: categoria === "todas" ? undefined : categoria,
-        soloStock,
-        orden,
-      }),
-    [texto, sede, categoria, soloStock, orden],
-  );
+  const filtro = { q: consulta, sede, categoria: categoria === "todas" ? undefined : categoria, soloStock, orden };
+  const lista = useListado(["libros", filtro], (cursor) => getBooks(filtro, cursor));
+  const { error } = lista;
+  const datos = lista.items;
   const resultados = datos ?? [];
 
   return (
@@ -110,8 +107,9 @@ export default function Catalogo() {
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[13px] text-tenue">
+            {lista.hayMas ? "Más de " : ""}
             {resultados.length}{" "}
-            {resultados.length === 1 ? "título" : "títulos"} en{" "}
+            {resultados.length === 1 && !lista.hayMas ? "título" : "títulos"} en{" "}
             {nombreSede(sede)}
           </p>
           <SelectPill
@@ -142,7 +140,7 @@ export default function Catalogo() {
             {resultados.map((libro) => (
               <li key={libro.isbn}>
                 <Card padding={false} className="flex h-full flex-col p-3.5">
-                  <Portada titulo={libro.titulo} tamano="md" mostrarTitulo isbn={libro.isbn} />
+                  <Portada titulo={libro.titulo} tamano="md" mostrarTitulo url={libro.portadaUrl} />
 
                   <h2 className="mt-2.5 text-sm font-semibold">
                     {libro.titulo}
@@ -154,7 +152,7 @@ export default function Catalogo() {
 
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <CategoriaPill>{libro.categoria}</CategoriaPill>
-                    <Disponibilidad cantidad={libro.porSede[sede]} />
+                    <Disponibilidad cantidad={libro.porSede[sede] ?? 0} />
                   </div>
 
                   <div className="mt-auto pt-2.5">
@@ -172,6 +170,7 @@ export default function Catalogo() {
             ))}
           </ul>
         )}
+        <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
       </Contenido>
     </>
   );

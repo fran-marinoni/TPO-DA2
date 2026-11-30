@@ -1,5 +1,6 @@
 "use client";
 
+import { useReglas } from "@/lib/referencias";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -11,16 +12,10 @@ import { EstadoPrestamoPill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados } from "@/components/ui/Tabla";
 import { mensajeDeError } from "@/lib/api/errors";
 import { getLoan, renewLoan } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 import { SinDatos } from "@/components/ui/SinDatos";
-import {
-  DIAS_RENOVACION,
-  enDias,
-  formatFecha,
-  MAX_RENOVACIONES,
-  nombreSede,
-  puedeRenovar,
-} from "@/lib/domain/rules";
+import { enDias, formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { LoanView } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -45,7 +40,7 @@ export default function DetallePrestamo() {
   const [renovado, setRenovado] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
-  const { datos: prestamo, error: errorCarga, cargando } = useApi(() => getLoan(id), [id]);
+  const { datos: prestamo, error: errorCarga, cargando } = useApi(["getLoan", id], () => getLoan(id));
 
   async function renovar() {
     if (!prestamo) return;
@@ -53,8 +48,10 @@ export default function DetallePrestamo() {
     setEnviando(true);
     try {
       const actualizado = await renewLoan(prestamo.id);
+      // Los dias salen de las fechas que devolvio el backend, no de una constante del front.
+      const dias = Math.round((Date.parse(actualizado.fechaLimite) - Date.parse(prestamo.fechaLimite)) / 86_400_000);
       setRenovado(
-        `Renovamos el préstamo por ${enDias(DIAS_RENOVACION)}. La nueva fecha límite es el ${formatFecha(actualizado.fechaLimite)}.`,
+        `Renovamos el préstamo por ${enDias(dias)}. La nueva fecha límite es el ${formatFecha(actualizado.fechaLimite)}.`,
       );
     } catch (e) {
       setError(mensajeDeError(e));
@@ -69,7 +66,7 @@ export default function DetallePrestamo() {
         migas={[
           { etiqueta: "Biblioteca" },
           { etiqueta: "Mis préstamos", href: "/prestamos" },
-          { etiqueta: id },
+          { etiqueta: prestamo?.codigo ?? "Préstamo" },
         ]}
         titulo="Detalle de préstamo"
       >
@@ -118,7 +115,14 @@ function FichaPrestamo({
   enviando: boolean;
   onRenovar: () => void;
 }) {
-  const evaluacion = puedeRenovar(prestamo, prestamo.sancion);
+  // Si se puede renovar lo decide el backend; el motivo ya viene escrito para pantalla.
+  const reglas = useReglas();
+  const evaluacion = {
+    puede: prestamo.renovacion.puede,
+    motivo: prestamo.renovacion.puede
+      ? `Podés extender la devolución ${enDias(reglas?.diasRenovacion ?? 3)}.`
+      : (prestamo.renovacion.motivo ?? "Este préstamo no se puede renovar."),
+  };
 
   return (
     <Card>
@@ -138,7 +142,7 @@ function FichaPrestamo({
       <div className="mt-4 rounded-[12px] border border-borde-suave px-4">
         <Datos>
           <Dato label="ID de préstamo" destacado>
-            <Mono>{prestamo.id}</Mono>
+            <Mono>{prestamo.codigo}</Mono>
           </Dato>
           <Dato label="Ejemplar" destacado>
             <Mono>{prestamo.copia}</Mono>
@@ -153,12 +157,12 @@ function FichaPrestamo({
             {textoDias(prestamo)}
           </Dato>
           <Dato label="Renovaciones" destacado>
-            {prestamo.renovaciones} de {MAX_RENOVACIONES}
+            {prestamo.renovaciones} de {reglas?.maxRenovaciones ?? "—"}
           </Dato>
         </Datos>
       </div>
 
-      {/* Renovacion: el motivo que devuelve puedeRenovar ya es texto de pantalla */}
+      {/* Renovacion: el motivo lo escribe el backend */}
       <div className="mt-4 flex flex-col gap-3">
         {renovado ? (
           <Aviso tono="ok" titulo="Préstamo renovado">
@@ -193,7 +197,7 @@ function FichaPrestamo({
           cargando={enviando}
           onClick={onRenovar}
         >
-          Renovar por {enDias(DIAS_RENOVACION)}
+          Renovar por {enDias(reglas?.diasRenovacion ?? 3)}
         </Boton>
         <BotonLink href="/prestamos" variante="neutro" tamano="chico">
           Volver

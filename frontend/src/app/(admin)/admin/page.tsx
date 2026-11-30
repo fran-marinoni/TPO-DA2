@@ -1,21 +1,18 @@
 "use client";
 
+import { useReglas } from "@/lib/referencias";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { BotonLink } from "@/components/ui/Boton";
 import { Card, CardHeader, StatCard } from "@/components/ui/Card";
 import { Pill } from "@/components/ui/StatusPill";
 import { CeldaDoble, SinResultados, TablaDatos } from "@/components/ui/Tabla";
-import {
-  enDias,
-  formatFecha,
-  HOY,
-  nombreSede,
-} from "@/lib/domain/rules";
+import { enDias, formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { Activity, TipoActividad } from "@/lib/domain/types";
 import { SinDatos } from "@/components/ui/SinDatos";
 import { getIndicadores } from "@/lib/api/books";
 import { getActividad, getLoans } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 
 /* ---------------------------------------------------------------
    Pantalla 14: panel del bibliotecario.
@@ -29,19 +26,20 @@ import { useApi } from "@/lib/api/useApi";
    --------------------------------------------------------------- */
 
 export default function PanelBibliotecario() {
-  const indicadoresApi = useApi(() => getIndicadores(), []);
-  const vencidosApi = useApi(() => getLoans({ estado: "vencidos" }), []);
-  const actividadApi = useApi(() => getActividad(), []);
+  const indicadoresApi = useApi(["indicadores", "todas"], () => getIndicadores());
+  // Los 20 vencidos mas recientes; el total esta en la tarjeta (lo cuenta el backend).
+  const vencidosApi = useApi(["prestamos", { estado: "vencidos", limite: 20 }], () => getLoans({ estado: "vencidos", limite: 20 }));
+  const actividadApi = useApi(["actividad"], () => getActividad());
 
   const totales = indicadoresApi.datos;
-  const vencidos = vencidosApi.datos;
+  const vencidos = vencidosApi.datos?.items;
   const actividad = actividadApi.datos ?? [];
 
   return (
     <>
       <Cabecera
         migas={[{ etiqueta: "Biblioteca" }, { etiqueta: "Inicio" }]}
-        titulo="Panel de administración"
+        titulo="Panel bibliotecario"
       />
 
       <Contenido>
@@ -119,7 +117,7 @@ export default function PanelBibliotecario() {
                   alinear: "derecha",
                   render: (prestamo) => (
                     <BotonLink
-                      href={`/admin/devolucion?q=${prestamo.id}`}
+                      href={`/admin/devolucion?q=${prestamo.codigo}`}
                       tamano="pill"
                     >
                       Devolución
@@ -161,9 +159,10 @@ const PUNTO: Record<TipoActividad, string> = {
 };
 
 function FilaActividad({ actividad }: { actividad: Activity }) {
-  // La maqueta escribe "hoy" en lugar de la fecha del dia en curso.
+  // La maqueta escribe "hoy" en lugar de la fecha del dia en curso (hoy segun el backend).
+  const hoy = useReglas()?.hoy;
   const cuando =
-    actividad.fecha === HOY ? "hoy" : formatFecha(actividad.fecha);
+    actividad.fecha === hoy ? "hoy" : formatFecha(actividad.fecha);
 
   return (
     <li className="flex gap-2.5">

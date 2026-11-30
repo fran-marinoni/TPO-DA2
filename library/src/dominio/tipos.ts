@@ -7,14 +7,18 @@
 /** Fecha en formato ISO corto: "2026-08-26". */
 export type FechaISO = string;
 
-export type SedeId = "monserrat" | "belgrano" | "pinamar";
+/** siteId del Backoffice (UUID). Las sedes no se fijan en el codigo: vienen de GET /internal/v1/sites. */
+export type SedeId = string;
 
 export interface Sede {
   id: SedeId;
+  /** Codigo corto del Backoffice (ej. "MON"). */
+  codigo: string;
   nombre: string;
   ciudad: string;
-  /** Domicilio de la sede. Opcional: la maqueta solo trae el de dos de las tres. */
   direccion?: string;
+  /** Las sedes dadas de baja siguen en la lista del Backoffice (baja logica) para poder mostrar su nombre. */
+  activa: boolean;
 }
 
 export type Rol = "estudiante" | "bibliotecario";
@@ -53,12 +57,13 @@ export interface Book {
   descripcion: string;
   /** false cuando el titulo fue dado de baja del catalogo (se puede reactivar). */
   activo: boolean;
+  /** URL de la portada (archivo subido o externa); null si no tiene. */
+  portadaUrl: string | null;
 }
 
 export type EstadoEjemplar =
   | "disponible"
   | "prestado"
-  | "reservado"
   | "mantenimiento"
   | "baja";
 
@@ -78,8 +83,10 @@ export type EstadoPrestamo =
   | "devuelto";
 
 export interface Loan {
-  /** Ej. "PRE-1003". */
+  /** UUID: la clave del prestamo en rutas, sanciones y eventos. */
   id: string;
+  /** Codigo legible para personas, ej. "PRE-1003". Lo asigna la base al crear. */
+  codigo: string;
   isbn: string;
   /** Codigo del ejemplar asignado. */
   copia: string;
@@ -91,16 +98,18 @@ export interface Loan {
   renovaciones: number;
   /** Codigo que el estudiante presenta en el mostrador, ej. "RET-482910". */
   codigoRetiro: string;
-  /** true cuando hay reservas sobre el titulo y no se puede renovar. */
-  tieneReservas: boolean;
 }
 
 export type EstadoSancion = "pendiente" | "cobrada";
 
 export interface Penalty {
-  /** Ej. "SAN-00031". */
+  /** UUID; arma la externalReference del cobro (penalty/{id}). */
   id: string;
+  /** Codigo legible, ej. "SAN-00031". Lo asigna la base al crear. */
+  codigo: string;
   loanId: string;
+  /** Codigo legible del prestamo sancionado (derivado, para mostrar). */
+  loanCodigo: string;
   userId: string;
   isbn: string;
   monto: number;
@@ -109,6 +118,8 @@ export interface Penalty {
   fechaDeteccion: FechaISO;
   fechaCobro: FechaISO | null;
   estado: EstadoSancion;
+  /** transactionId del debito en el CORE (null mientras no se cobro). */
+  transaccionId: string | null;
 }
 
 export type TipoNotificacion = "sancion" | "vencimiento" | "comprobante";
@@ -145,6 +156,7 @@ export interface PaymentReceipt {
   /** Nro. de operacion, ej. "OP-77301148". */
   operacion: string;
   penaltyId: string;
+  penaltyCodigo: string;
   monto: number;
   metodo: MetodoPago;
   fecha: FechaISO;
@@ -158,7 +170,7 @@ export interface BookWithStock extends Book {
   disponibles: number;
   prestados: number;
   /** Ejemplares disponibles por sede. */
-  porSede: Record<SedeId, number>;
+  porSede: Record<SedeId, number | undefined>;
 }
 
 /** Prestamo enriquecido con libro, estudiante, estado calculado y dias. */
@@ -169,6 +181,10 @@ export interface LoanView extends Loan {
   diasRestantes: number;
   diasAtraso: number;
   sancion: Penalty | null;
+  /** Si se puede renovar hoy y, si no, por que (lo decide el backend, no la UI). */
+  renovacion: { puede: boolean; motivo: string };
+  /** Multa que se generaria si se devuelve hoy (abierto, sin sancion y con 8+ dias de atraso); si no, null. */
+  multaPrevista: number | null;
 }
 
 /** Sancion enriquecida con libro y estudiante. */
@@ -186,8 +202,15 @@ export interface Location {
   status: string;
 }
 
-/** Tarifa de la multa; rige la ultima con vigenteDesde <= hoy. */
+/**
+ * Tarifa de la multa por devolucion tardia, definida por el Backoffice (G8):
+ * multa = base + diaria x (dias de atraso - 7). `sede` null = rige en todas
+ * las sedes; una tarifa de una sede le gana a la global. Rige la ultima con
+ * vigenteDesde <= hoy.
+ */
 export interface Tarifa {
-  monto: number;
+  base: number;
+  diaria: number;
+  sede: SedeId | null;
   vigenteDesde: FechaISO;
 }

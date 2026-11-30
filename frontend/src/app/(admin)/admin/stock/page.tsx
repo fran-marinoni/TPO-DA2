@@ -7,12 +7,16 @@ import { Aviso, Card, CardHeader, StatCard } from "@/components/ui/Card";
 import { Buscador, Tabs } from "@/components/ui/Filtros";
 import { Pill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados } from "@/components/ui/Tabla";
-import { getBooks, getCopies, getIndicadores, setCopyEstado } from "@/lib/api/books";
+import { getEjemplares, getIndicadores, setCopyEstado } from "@/lib/api/books";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { useApi } from "@/lib/api/useApi";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
+import { useSedes } from "@/lib/referencias";
+import { useBusqueda } from "@/lib/useBusqueda";
+import type { EjemplarConLibro } from "@/lib/api/adaptadores";
 import { useSedeActiva } from "@/lib/sedeActiva";
 import { mensajeDeError } from "@/lib/api/errors";
-import { nombreSede, SEDES } from "@/lib/domain/rules";
+import { nombreSede } from "@/lib/referencias";
 import type { Copy, EstadoEjemplar, SedeId } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -28,7 +32,6 @@ type Filtro = SedeId | "todas";
 const ESTADO: Record<EstadoEjemplar, { etiqueta: string; clases: string }> = {
   disponible: { etiqueta: "Disponible", clases: "bg-ok-bg text-ok-fg" },
   prestado: { etiqueta: "Prestado", clases: "bg-alerta-bg text-alerta-fg" },
-  reservado: { etiqueta: "Reservado", clases: "bg-aviso-bg text-secundario" },
   mantenimiento: { etiqueta: "En mantenimiento", clases: "bg-neutro-bg text-tenue" },
   baja: { etiqueta: "Dado de baja", clases: "bg-error-bg text-error-fg" },
 };
@@ -36,37 +39,23 @@ const ESTADO: Record<EstadoEjemplar, { etiqueta: string; clases: string }> = {
 export default function StockPorSede() {
   const sedeActiva = useSedeActiva();
   const [sede, setSede] = useState<Filtro>(sedeActiva);
-  const [q, setQ] = useState("");
+  const { texto: q, setTexto: setQ, consulta } = useBusqueda();
+  const { sedes } = useSedes();
   const [error, setError] = useState<string | null>(null);
 
-  const statsApi = useApi(() => getIndicadores(sede), [sede]);
+  const statsApi = useApi(["indicadores", sede], () => getIndicadores(sede));
   const stats = statsApi.datos;
 
-  // Un grupo por titulo con sus ejemplares; no hay endpoint que traiga todo
-  // junto, asi que se pide el listado de copias de cada titulo.
-  const gruposApi = useApi(async () => {
-    const libros = await getBooks({ incluirInactivos: true });
-    return Promise.all(
-      libros.map(async (libro) => ({ libro, ejemplares: await getCopies(libro.isbn) })),
-    );
-  }, []);
-
-  const texto = q.trim().toLowerCase();
-  const grupos = (gruposApi.datos ?? [])
-    .map(({ libro, ejemplares }) => ({
-      libro,
-      ejemplares: ejemplares
-        .filter((e) => sede === "todas" || e.sede === sede)
-        .sort((a, b) => a.codigo.localeCompare(b.codigo)),
-    }))
-    .filter((grupo) => grupo.ejemplares.length > 0)
-    .filter(
-      (grupo) =>
-        !texto ||
-        grupo.libro.titulo.toLowerCase().includes(texto) ||
-        grupo.libro.isbn.includes(texto) ||
-        grupo.ejemplares.some((e) => e.codigo.toLowerCase().includes(texto)),
-    );
+  // Una sola lista paginada de ejemplares ordenada por titulo (antes era un pedido por
+  // titulo); se agrupan los consecutivos del mismo ISBN. Filtra y busca el backend.
+  const lista = useListado(["ejemplares", { sede, q: consulta }], (cursor) => getEjemplares({ sede, q: consulta }, cursor));
+  const gruposApi = { datos: lista.items, error: lista.error };
+  const grupos: { libro: { isbn: string; titulo: string; activo: boolean }; ejemplares: EjemplarConLibro[] }[] = [];
+  for (const e of lista.items ?? []) {
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo?.libro.isbn === e.isbn) ultimo.ejemplares.push(e);
+    else grupos.push({ libro: { isbn: e.isbn, titulo: e.titulo, activo: e.libroActivo }, ejemplares: [e] });
+  }
 
   async function cambiarEstado(isbn: string, codigo: string, estado: EstadoEjemplar) {
     setError(null);
@@ -90,7 +79,7 @@ export default function StockPorSede() {
           valor={sede}
           onChange={setSede}
           opciones={[
-            ...SEDES.map((s) => ({
+            ...(sedes ?? []).map((s) => ({
               id: s.id as Filtro,
               etiqueta: `${s.nombre}${s.ciudad === "CABA" ? " (CABA)" : ""}`,
             })),
@@ -103,7 +92,7 @@ export default function StockPorSede() {
             <SinDatos error={statsApi.error} />
           </div>
         ) : (
-        <div className="mt-4 grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="mt-4 grid grid-cols-2 gap-3.5 sm:grid-cols-4">
           <StatCard label="Total" valor={stats.ejemplares} pie="Ejemplares físicos" />
           <StatCard
             label="Disponibles"
@@ -112,7 +101,6 @@ export default function StockPorSede() {
             tono="verde"
           />
           <StatCard label="Prestados" valor={stats.prestados} pie="Fuera de sede" />
-          <StatCard label="Reservados" valor={stats.reservados} pie="Con reserva activa" />
           <StatCard
             label="Mantenimiento"
             valor={stats.mantenimiento}
@@ -199,6 +187,7 @@ export default function StockPorSede() {
           )}
         </Card>
 
+        <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
         <p className="mt-4 text-xs text-apagado">
           Para ingresar ejemplares nuevos entrá a{" "}
           <BotonLink href="/admin/catalogo" variante="texto" tamano="pill">
@@ -214,8 +203,7 @@ export default function StockPorSede() {
 /**
  * Ejemplar individual con su estado y, si no esta prestado, un selector para
  * moverlo entre estados. El mockup muestra el caso "Dado de baja / Reactivar";
- * el selector cubre el resto de las transiciones que la vista deja ver
- * (reservado y mantenimiento), que de otro modo quedarian sin forma de operar.
+ * el selector cubre el resto de las transiciones (disponible, mantenimiento y baja).
  */
 function ChipEjemplar({
   ejemplar,
@@ -252,7 +240,6 @@ function ChipEjemplar({
             className={`cursor-pointer appearance-none rounded-full px-2.5 py-1 text-[11px] font-semibold ${clases}`}
           >
             <option value="disponible">Disponible</option>
-            <option value="reservado">Reservado</option>
             <option value="mantenimiento">En mantenimiento</option>
             <option value="baja">Dado de baja</option>
           </select>

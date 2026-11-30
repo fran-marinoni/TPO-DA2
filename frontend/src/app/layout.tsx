@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, Libre_Caslon_Text } from "next/font/google";
+import { ProveedorConsultas } from "@/lib/api/consultas";
 import { SesionProvider } from "@/lib/api/sesion";
 import "./globals.css";
 
@@ -36,7 +37,9 @@ export default function RootLayout({
   return (
     <html lang="es" className={`${caslon.variable} ${hanken.variable}`}>
       <body>
-        <SesionProvider>{children}</SesionProvider>
+        <ProveedorConsultas>
+          <SesionProvider>{children}</SesionProvider>
+        </ProveedorConsultas>
       </body>
     </html>
   );

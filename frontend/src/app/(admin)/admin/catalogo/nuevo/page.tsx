@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { Card } from "@/components/ui/Card";
-import { createBook } from "@/lib/api/books";
+import { aplicarCambioPortada, createBook } from "@/lib/api/books";
 import { useSedeActiva } from "@/lib/sedeActiva";
 import {
   CATEGORIA_INICIAL,
@@ -34,6 +34,13 @@ export default function AltaDeLibro() {
       sede: datos.sede,
       cantidad: datos.cantidad,
     });
+    try {
+      await aplicarCambioPortada(datos.isbn, datos.portada);
+    } catch {
+      // El libro ya quedo creado: se sigue en la edicion para reintentar solo la portada.
+      router.push(`/admin/catalogo/${encodeURIComponent(datos.isbn)}/editar?portada=fallo`);
+      return;
+    }
     router.push("/admin/catalogo");
   }
 

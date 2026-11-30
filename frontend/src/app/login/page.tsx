@@ -17,6 +17,19 @@ import { useUsuario } from "@/lib/api/sesion";
    ofrecen atajos para cargar cada una.
    --------------------------------------------------------------- */
 
+/**
+ * A donde ir despues de entrar: la pantalla de la que vino (?next=, que arma
+ * http.ts al vencer la sesion) si es una ruta interna de su area; si no, el inicio.
+ * Solo rutas relativas: un ?next=https://otro.sitio no redirige afuera.
+ */
+function destino(rol: "bibliotecario" | "estudiante"): string {
+  const inicio = rol === "bibliotecario" ? "/admin" : "/inicio";
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/login")) return inicio;
+  const esAdmin = next === "/admin" || next.startsWith("/admin/");
+  return esAdmin === (rol === "bibliotecario") ? next : inicio;
+}
+
 export default function PaginaLogin() {
   const router = useRouter();
   const usuario = useUsuario();
@@ -29,7 +42,7 @@ export default function PaginaLogin() {
   // Si ya hay sesion abierta, no tiene sentido mostrar el login.
   useEffect(() => {
     if (usuario) {
-      router.replace(usuario.rol === "bibliotecario" ? "/admin" : "/inicio");
+      router.replace(destino(usuario.rol));
     }
   }, [usuario, router]);
 
@@ -40,9 +53,7 @@ export default function PaginaLogin() {
 
     try {
       const ingresado = await login(email, password);
-      router.replace(
-        ingresado.rol === "bibliotecario" ? "/admin" : "/inicio",
-      );
+      router.replace(destino(ingresado.rol));
     } catch (e) {
       setError(mensajeDeError(e));
       setEnviando(false);
@@ -116,6 +127,7 @@ export default function PaginaLogin() {
             </Boton>
           </form>
 
+          {CUENTAS_DEMO.length > 0 && (
           <div className="mt-7 rounded-tarjeta border border-borde bg-white p-4">
             <p className="eyebrow">Cuentas de la demo</p>
             <ul className="mt-2.5 flex flex-col gap-2">
@@ -138,9 +150,10 @@ export default function PaginaLogin() {
             </ul>
             <p className="mt-2.5 text-[11px] text-apagado">
               Contraseña para ambas:{" "}
-              <span className="font-mono">uade1234</span>
+              <span className="font-mono">{CUENTAS_DEMO[0]?.password}</span>
             </p>
           </div>
+          )}
 
           <p className="mt-6 text-center text-xs leading-relaxed text-apagado">
             Si tenés problemas para ingresar, comunicate con Soporte UADEnet.

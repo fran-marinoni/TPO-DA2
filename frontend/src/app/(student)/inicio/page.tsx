@@ -10,14 +10,15 @@ import { Card, CardHeader, Hero, StatCard } from "@/components/ui/Card";
 import { Portada } from "@/components/ui/Portada";
 import { EstadoPrestamoPill } from "@/components/ui/StatusPill";
 import { SinResultados } from "@/components/ui/Tabla";
-import { formatFecha, nombreSede } from "@/lib/domain/rules";
+import { formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { LoanView, Notification } from "@/lib/domain/types";
 import { SinDatos } from "@/components/ui/SinDatos";
 import { getLoans } from "@/lib/api/loans";
 import { getNotifications } from "@/lib/api/notifications";
-import { getPenalties } from "@/lib/api/penalties";
+import { getPenaltyStats } from "@/lib/api/penalties";
 import { useUsuarioActual } from "@/lib/api/sesion";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 
 /* ---------------------------------------------------------------
    Pantalla 02: inicio del estudiante.
@@ -29,13 +30,15 @@ import { useApi } from "@/lib/api/useApi";
 
 export default function InicioEstudiante() {
   const usuario = useUsuarioActual();
-  const prestamosApi = useApi(() => getLoans(), []);
-  const sancionesApi = useApi(() => getPenalties(), []);
-  const notifApi = useApi(() => getNotifications(), []);
+  // Prestamos abiertos (un estudiante tiene pocos: entran en una pagina), contadores del
+  // backend y los avisos mas recientes.
+  const prestamosApi = useApi(["prestamos", { estado: "activos", limite: 100 }], () => getLoans({ estado: "activos", limite: 100 }));
+  const sancionesApi = useApi(["sanciones", "stats", ""], () => getPenaltyStats());
+  const notifApi = useApi(["notificaciones", "recientes"], () => getNotifications("todas", undefined, 5));
 
-  const mis = prestamosApi.datos;
-  const misSanciones = sancionesApi.datos;
-  if (!mis || !misSanciones) {
+  const mis = prestamosApi.datos?.items;
+  const conteoSanciones = sancionesApi.datos;
+  if (!mis || !conteoSanciones) {
     return (
       <>
         <Cabecera
@@ -51,9 +54,9 @@ export default function InicioEstudiante() {
     );
   }
 
-  const activos = mis.filter((p) => !p.fechaDevolucion);
+  const activos = mis;
   const vencidos = activos.filter((p) => p.diasAtraso > 0);
-  const pendientes = misSanciones.filter((s) => s.estado === "pendiente");
+  const pendientes = conteoSanciones.pendientes;
 
   // La lista del mockup esta ordenada por cercania del vencimiento.
   const enCurso = [...activos].sort((a, b) =>
@@ -63,7 +66,7 @@ export default function InicioEstudiante() {
   // "Mas proximo" es el primero que todavia esta en plazo.
   const proxima = enCurso.find((p) => p.diasAtraso === 0);
 
-  const avisos = elegirAvisos(notifApi.datos ?? []);
+  const avisos = elegirAvisos(notifApi.datos?.items ?? []);
 
   return (
     <>
@@ -99,11 +102,11 @@ export default function InicioEstudiante() {
               />
               <StatCard
                 label="Sanciones"
-                valor={misSanciones.length}
+                valor={conteoSanciones.todas}
                 tono="verde"
                 pie={
-                  pendientes.length > 0
-                    ? pendientes.length === 1
+                  pendientes > 0
+                    ? pendientes === 1
                       ? "Multa pendiente"
                       : "Multas pendientes"
                     : "Sin multas pendientes"
@@ -138,7 +141,7 @@ export default function InicioEstudiante() {
                       key={prestamo.id}
                       className="flex items-center gap-4 border-b border-borde-fino px-5 py-3.5 last:border-b-0"
                     >
-                      <Portada titulo={prestamo.libro.titulo} tamano="xs" isbn={prestamo.libro.isbn} />
+                      <Portada titulo={prestamo.libro.titulo} tamano="xs" url={prestamo.libro.portadaUrl} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">
                           {prestamo.libro.titulo}

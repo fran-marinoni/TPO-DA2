@@ -8,17 +8,22 @@ import type {
 } from "@/lib/domain/types";
 import {
   aEjemplar,
+  aEjemplarConLibro,
   aIndicadores,
   aLibro,
   aLibroConStock,
   type BookDto,
   type BookWithStockDto,
+  aPagina,
   type CopyDto,
+  type CopyWithBookDto,
+  type EjemplarConLibro,
   type Indicadores,
   type IndicatorsDto,
+  type Pagina,
 } from "./adaptadores";
 import { ApiError } from "./errors";
-import { consulta, pedir } from "./http";
+import { consulta, pedir, pedirConArchivo } from "./http";
 
 /* ---------------------------------------------------------------
    GET   /api/v1/library/books?q=algoritmos
@@ -39,26 +44,30 @@ export interface FiltroCatalogo {
   /** Por defecto solo devuelve titulos activos. */
   incluirInactivos?: boolean;
   orden?: "recientes" | "titulo" | "disponibilidad";
+  /** Solo titulos con algun ejemplar en esa sede (gestion de catalogo). */
+  conEjemplaresEn?: SedeId;
+  limite?: number;
 }
 
 const ORDEN = { recientes: "recent", titulo: "title", disponibilidad: "availability" } as const;
 
-export async function getBooks(
-  filtro: FiltroCatalogo = {},
-): Promise<BookWithStock[]> {
-  const { q, sede, categoria, soloStock, incluirInactivos, orden } = filtro;
-  const libros = await pedir<BookWithStockDto[]>(
+export async function getBooks(filtro: FiltroCatalogo = {}, cursor?: string): Promise<Pagina<BookWithStock>> {
+  const { q, sede, categoria, soloStock, incluirInactivos, orden, conEjemplaresEn, limite } = filtro;
+  const pagina = await pedir<{ items: BookWithStockDto[]; nextCursor: string | null }>(
     "GET",
     `/books${consulta({
       q: q?.trim(),
       siteId: sede === "todas" ? undefined : sede,
-      category: categoria === "Todas" ? undefined : categoria,
+      category: categoria === "todas" ? undefined : categoria,
       inStock: soloStock,
       includeInactive: incluirInactivos,
+      withCopiesAt: conEjemplaresEn,
       sort: orden && ORDEN[orden],
+      limit: limite === undefined ? undefined : String(limite),
+      cursor,
     })}`,
   );
-  return libros.map(aLibroConStock);
+  return aPagina(pagina, aLibroConStock);
 }
 
 export async function getBook(isbn: string): Promise<BookWithStock> {
@@ -70,9 +79,21 @@ export async function getCopies(isbn: string): Promise<Copy[]> {
   return lista.map(aEjemplar);
 }
 
-/** Categorias presentes en el catalogo activo, para los chips de filtro. */
-export async function getCategorias(): Promise<string[]> {
-  return pedir<string[]>("GET", "/categories");
+/** Ejemplares de todo el catalogo (stock por sede), ordenados por titulo. */
+export async function getEjemplares(
+  filtro: { sede?: SedeId | "todas"; q?: string },
+  cursor?: string,
+): Promise<Pagina<EjemplarConLibro>> {
+  const pagina = await pedir<{ items: CopyWithBookDto[]; nextCursor: string | null }>(
+    "GET",
+    `/copies${consulta({ siteId: filtro.sede === "todas" ? undefined : filtro.sede, q: filtro.q?.trim(), limit: "100", cursor })}`,
+  );
+  return aPagina(pagina, aEjemplarConLibro);
+}
+
+/** Categorias: las de titulos activos (chips de filtro) o todas las validas (alta de libro). */
+export async function getCategorias(todas = false): Promise<string[]> {
+  return pedir<string[]>("GET", `/categories${todas ? "?all=true" : ""}`);
 }
 
 /** Contadores de inventario, opcionalmente acotados a una sede. */
@@ -116,13 +137,32 @@ export async function createBook(datos: AltaLibro): Promise<Book> {
 }
 
 /** Campos editables de un titulo. El ISBN no se toca porque lo identifica. */
-export type EdicionLibro = Omit<Book, "isbn" | "activo">;
+export type EdicionLibro = Omit<Book, "isbn" | "activo" | "portadaUrl">;
 
 export async function updateBook(
   isbn: string,
   datos: EdicionLibro,
 ): Promise<Book> {
   return aLibro(await pedir<BookDto>("PUT", `/books/${encodeURIComponent(isbn)}`, cuerpoLibro(datos)));
+}
+
+/* --- Portadas ---------------------------------------------------
+   PUT    /books/{isbn}/cover   (imagen, o JSON { url } externa)
+   DELETE /books/{isbn}/cover
+   --------------------------------------------------------------- */
+
+/** Lo que el formulario quiere hacer con la portada al guardar. */
+export type CambioPortada =
+  | { tipo: "ninguno" }
+  | { tipo: "archivo"; imagen: Blob }
+  | { tipo: "url"; url: string }
+  | { tipo: "quitar" };
+
+export async function aplicarCambioPortada(isbn: string, cambio: CambioPortada): Promise<void> {
+  const ruta = `/books/${encodeURIComponent(isbn)}/cover`;
+  if (cambio.tipo === "archivo") await pedirConArchivo<BookDto>("PUT", ruta, cambio.imagen);
+  else if (cambio.tipo === "url") await pedir<BookDto>("PUT", ruta, { url: cambio.url.trim() });
+  else if (cambio.tipo === "quitar") await pedir<BookDto>("DELETE", ruta);
 }
 
 /** Baja logica y reactivacion de un titulo (acciones de la pantalla 15). */

@@ -1,0 +1,33 @@
+asyncapi: 3.0.0
+info:
+  title: UADEnet event bus
+  version: 1.0.0
+  description: 'Durable integration events transported by RabbitMQ. Optional Backoffice data extensions: see events/data-extensions.schema.json and docs/tarifas-eventos.md.'
+servers:
+  production:
+    host: rabbitmq.railway.internal:5672
+    protocol: amqp
+channels:
+  domainEvents:
+    address: uadenet.events.v1
+    messages:
+      domainEvent: { $ref: '#/components/messages/DomainEvent' }
+  notifications:
+    address: uadenet.notifications.v1
+    messages:
+      notificationCreated: { $ref: '#/components/messages/NotificationCreated' }
+operations:
+  publishDomainEvent:
+    action: send
+    channel: { $ref: '#/channels/domainEvents' }
+  consumeDomainEvent:
+    action: receive
+    channel: { $ref: '#/channels/domainEvents' }
+components:
+  messages:
+    DomainEvent:
+      name: DomainEvent
+      payload: { $ref: './events/event-envelope.schema.json' }
+    NotificationCreated:
+      name: NotificationCreated
+      payload: { type: object, required: [id, userId, type, title, message, sourceModule, sourceReference, createdAt] }

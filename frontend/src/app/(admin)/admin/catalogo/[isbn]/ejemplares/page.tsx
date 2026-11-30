@@ -1,5 +1,6 @@
 "use client";
 
+import { useSedes } from "@/lib/referencias";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
@@ -10,10 +11,11 @@ import { EstadoEjemplarPill } from "@/components/ui/StatusPill";
 import { Mono, SinResultados, TablaDatos } from "@/components/ui/Tabla";
 import { addCopies, getBook, getCopies } from "@/lib/api/books";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { useApi } from "@/lib/api/useApi";
+import { useApi } from "@/lib/api/consultas";
 import { useSedeActiva } from "@/lib/sedeActiva";
 import { mensajeDeError } from "@/lib/api/errors";
-import { nombreSede, SEDES, validarCantidad } from "@/lib/domain/rules";
+import { nombreSede } from "@/lib/referencias";
+import { validarCantidad } from "@/lib/validacion";
 import type { SedeId } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -25,11 +27,12 @@ import type { SedeId } from "@/lib/domain/types";
    --------------------------------------------------------------- */
 
 export default function EjemplaresDelTitulo() {
+  const { sedes } = useSedes();
   const { isbn } = useParams<{ isbn: string }>();
   const sedeActiva = useSedeActiva();
 
-  const { datos: libro, error: errorLibro, cargando } = useApi(() => getBook(isbn), [isbn]);
-  const { datos: copias } = useApi(() => getCopies(isbn), [isbn]);
+  const { datos: libro, error: errorLibro, cargando } = useApi(["getBook", isbn], () => getBook(isbn));
+  const { datos: copias } = useApi(["getCopies", isbn], () => getCopies(isbn));
   const ejemplares = [...(copias ?? [])].sort((a, b) => a.codigo.localeCompare(b.codigo));
 
   const [sede, setSede] = useState<SedeId>(sedeActiva);
@@ -173,7 +176,7 @@ export default function EjemplaresDelTitulo() {
                     label="Sede"
                     value={sede}
                     onChange={(e) => setSede(e.target.value as SedeId)}
-                    opciones={SEDES.map((s) => ({
+                    opciones={(sedes ?? []).map((s) => ({
                       valor: s.id,
                       etiqueta: `${s.nombre} (${s.ciudad})`,
                     }))}

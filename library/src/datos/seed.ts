@@ -1,4 +1,5 @@
-import { diasEntre, sumarDias } from "../dominio/reglas.js";
+import { diasEntre, SEDE, sumarDias } from "../dominio/reglas.js";
+import { codigoPrestamo, codigoSancion } from "./repositorio.js";
 import type {
   Activity,
   Book,
@@ -37,7 +38,7 @@ export const LECTORES: Lector[] = [
     legajo: "1102345",
     dni: "41.222.333",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: SEDE.monserrat,
     iniciales: "AG",
     etiqueta: "Estudiante",
   },
@@ -48,7 +49,7 @@ export const LECTORES: Lector[] = [
     legajo: "9000112",
     dni: "33.654.120",
     rol: "bibliotecario",
-    sedeDefault: "monserrat",
+    sedeDefault: SEDE.monserrat,
     iniciales: "LF",
     etiqueta: "Bibliotecaria",
   },
@@ -59,7 +60,7 @@ export const LECTORES: Lector[] = [
     legajo: "1104871",
     dni: "42.118.904",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: SEDE.monserrat,
     iniciales: "MS",
     etiqueta: "Estudiante",
   },
@@ -70,7 +71,7 @@ export const LECTORES: Lector[] = [
     legajo: "1103662",
     dni: "40.877.215",
     rol: "estudiante",
-    sedeDefault: "pinamar",
+    sedeDefault: SEDE.pinamar,
     iniciales: "JP",
     etiqueta: "Estudiante",
   },
@@ -81,13 +82,13 @@ export const LECTORES: Lector[] = [
     legajo: "1105230",
     dni: "43.009.517",
     rol: "estudiante",
-    sedeDefault: "monserrat",
+    sedeDefault: SEDE.monserrat,
     iniciales: "CR",
     etiqueta: "Estudiante",
   },
 ];
 
-export const LIBROS: Book[] = [
+export const LIBROS: Omit<Book, "portadaUrl">[] = [
   {
     isbn: "9780132350884",
     titulo: "Clean Code",
@@ -210,7 +211,7 @@ export const LIBROS: Book[] = [
     activo: false,
   },
   {
-    isbn: "9788478290745",
+    isbn: "9788478290741",
     titulo: "Ingeniería de Software",
     autor: "Ian Sommerville",
     editorial: "Pearson",
@@ -224,188 +225,180 @@ export const LIBROS: Book[] = [
 
 export const EJEMPLARES: Copy[] = [
   // Clean Code: Monserrat 2 de 3 libres, Pinamar 0 de 1
-  { codigo: "BA-001", isbn: "9780132350884", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-002", isbn: "9780132350884", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-003", isbn: "9780132350884", sede: "monserrat", estado: "prestado" },
-  { codigo: "BA-028", isbn: "9780132350884", sede: "pinamar", estado: "mantenimiento" },
+  { codigo: "BA-001", isbn: "9780132350884", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-002", isbn: "9780132350884", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-003", isbn: "9780132350884", sede: SEDE.monserrat, estado: "prestado" },
+  { codigo: "BA-028", isbn: "9780132350884", sede: SEDE.pinamar, estado: "mantenimiento" },
   // Design Patterns: Monserrat 1 disponible
-  { codigo: "BA-004", isbn: "9780201633610", sede: "monserrat", estado: "prestado" },
-  { codigo: "BA-005", isbn: "9780201633610", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-006", isbn: "9780201633610", sede: "belgrano", estado: "disponible" },
+  { codigo: "BA-004", isbn: "9780201633610", sede: SEDE.monserrat, estado: "prestado" },
+  { codigo: "BA-005", isbn: "9780201633610", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-006", isbn: "9780201633610", sede: SEDE.belgrano, estado: "disponible" },
   // Arquitectura Limpia: Monserrat sin stock
-  { codigo: "BA-007", isbn: "9780134494166", sede: "monserrat", estado: "prestado" },
-  { codigo: "BA-008", isbn: "9780134494166", sede: "belgrano", estado: "disponible" },
+  { codigo: "BA-007", isbn: "9780134494166", sede: SEDE.monserrat, estado: "prestado" },
+  { codigo: "BA-008", isbn: "9780134494166", sede: SEDE.belgrano, estado: "disponible" },
   // Domain-Driven Design
-  { codigo: "BA-009", isbn: "9780321125217", sede: "monserrat", estado: "prestado" },
-  { codigo: "BA-010", isbn: "9780321125217", sede: "belgrano", estado: "disponible" },
+  { codigo: "BA-009", isbn: "9780321125217", sede: SEDE.monserrat, estado: "prestado" },
+  { codigo: "BA-010", isbn: "9780321125217", sede: SEDE.belgrano, estado: "disponible" },
   // Refactoring
-  { codigo: "BA-011", isbn: "9780134757599", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-029", isbn: "9780134757599", sede: "belgrano", estado: "disponible" },
+  { codigo: "BA-011", isbn: "9780134757599", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-029", isbn: "9780134757599", sede: SEDE.belgrano, estado: "disponible" },
   // Introducción a los Algoritmos: Monserrat 3 disponibles
-  { codigo: "BA-012", isbn: "9788448156800", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-013", isbn: "9788448156800", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-014", isbn: "9788448156800", sede: "monserrat", estado: "prestado" },
-  { codigo: "BA-015", isbn: "9788448156800", sede: "monserrat", estado: "disponible" },
+  { codigo: "BA-012", isbn: "9788448156800", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-013", isbn: "9788448156800", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-014", isbn: "9788448156800", sede: SEDE.monserrat, estado: "prestado" },
+  { codigo: "BA-015", isbn: "9788448156800", sede: SEDE.monserrat, estado: "disponible" },
   // Sistemas Operativos Modernos: Monserrat 2 disponibles
-  { codigo: "BA-016", isbn: "9786073227254", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-017", isbn: "9786073227254", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-018", isbn: "9786073227254", sede: "pinamar", estado: "prestado" },
+  { codigo: "BA-016", isbn: "9786073227254", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-017", isbn: "9786073227254", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-018", isbn: "9786073227254", sede: SEDE.pinamar, estado: "prestado" },
   // Database System Concepts: Monserrat 1 disponible
-  { codigo: "BA-019", isbn: "9780078022159", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-020", isbn: "9780078022159", sede: "monserrat", estado: "prestado" },
+  { codigo: "BA-019", isbn: "9780078022159", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-020", isbn: "9780078022159", sede: SEDE.monserrat, estado: "prestado" },
   // The Pragmatic Programmer: Monserrat 2 disponibles
-  { codigo: "BA-021", isbn: "9780201616224", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-022", isbn: "9780201616224", sede: "monserrat", estado: "disponible" },
+  { codigo: "BA-021", isbn: "9780201616224", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-022", isbn: "9780201616224", sede: SEDE.monserrat, estado: "disponible" },
   // Don't Make Me Think: Monserrat 2 disponibles
-  { codigo: "BA-023", isbn: "9780321965516", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-024", isbn: "9780321965516", sede: "monserrat", estado: "disponible" },
+  { codigo: "BA-023", isbn: "9780321965516", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-024", isbn: "9780321965516", sede: SEDE.monserrat, estado: "disponible" },
   // Redes de Computadoras: título dado de baja
-  { codigo: "BA-026", isbn: "9789702611219", sede: "pinamar", estado: "mantenimiento" },
-  { codigo: "BA-027", isbn: "9789702611219", sede: "pinamar", estado: "reservado" },
+  { codigo: "BA-026", isbn: "9789702611219", sede: SEDE.pinamar, estado: "mantenimiento" },
+  { codigo: "BA-027", isbn: "9789702611219", sede: SEDE.pinamar, estado: "disponible" },
   // Ingeniería de Software
-  { codigo: "BA-030", isbn: "9788478290745", sede: "monserrat", estado: "disponible" },
-  { codigo: "BA-031", isbn: "9788478290745", sede: "belgrano", estado: "disponible" },
+  { codigo: "BA-030", isbn: "9788478290741", sede: SEDE.monserrat, estado: "disponible" },
+  { codigo: "BA-031", isbn: "9788478290741", sede: SEDE.belgrano, estado: "disponible" },
 ];
 
-export const PRESTAMOS: Loan[] = [
+/** `id` es el codigo de la maqueta; sembrar() le asigna el UUID. */
+export const PRESTAMOS: Omit<Loan, "codigo">[] = [
   {
     id: "PRE-0993",
-    isbn: "9788478290745",
+    isbn: "9788478290741",
     copia: "BA-030",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-06-20",
     fechaLimite: "2026-07-04",
     fechaDevolucion: "2026-07-14",
     renovaciones: 0,
     codigoRetiro: "RET-118205",
-    tieneReservas: false,
   },
   {
     id: "PRE-0994",
     isbn: "9780134757599",
     copia: "BA-011",
     userId: "u-camila",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-07-04",
     fechaLimite: "2026-07-18",
     fechaDevolucion: "2026-07-30",
     renovaciones: 0,
     codigoRetiro: "RET-310744",
-    tieneReservas: false,
   },
   {
     id: "PRE-1001",
     isbn: "9780132350884",
     copia: "BA-003",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-07-25",
     fechaLimite: "2026-08-08",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-220901",
-    tieneReservas: true,
   },
   {
     id: "PRE-1002",
     isbn: "9780321125217",
     copia: "BA-009",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-08-09",
     fechaLimite: "2026-08-23",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-401265",
-    tieneReservas: false,
   },
   {
     id: "PRE-1003",
     isbn: "9788448156800",
     copia: "BA-014",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-08-14",
     fechaLimite: "2026-08-28",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-556012",
-    tieneReservas: false,
   },
   {
     id: "PRE-1004",
     isbn: "9780078022159",
     copia: "BA-020",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-08-23",
     fechaLimite: "2026-09-06",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-618430",
-    tieneReservas: false,
   },
   {
     id: "PRE-1005",
     isbn: "9780321965516",
     copia: "BA-023",
     userId: "u-ana",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-07-17",
     fechaLimite: "2026-07-31",
     fechaDevolucion: "2026-07-29",
     renovaciones: 0,
     codigoRetiro: "RET-193377",
-    tieneReservas: false,
   },
   {
     id: "PRE-1006",
     isbn: "9780201633610",
     copia: "BA-004",
     userId: "u-martin",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-07-24",
     fechaLimite: "2026-08-07",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-204518",
-    tieneReservas: false,
   },
   {
     id: "PRE-1007",
     isbn: "9786073227254",
     copia: "BA-018",
     userId: "u-julian",
-    sede: "pinamar",
+    sede: SEDE.pinamar,
     fechaPrestamo: "2026-08-17",
     fechaLimite: "2026-08-31",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-577106",
-    tieneReservas: false,
   },
   {
     id: "PRE-1008",
     isbn: "9780134494166",
     copia: "BA-007",
     userId: "u-camila",
-    sede: "monserrat",
+    sede: SEDE.monserrat,
     fechaPrestamo: "2026-08-20",
     fechaLimite: "2026-09-03",
     fechaDevolucion: null,
     renovaciones: 0,
     codigoRetiro: "RET-590244",
-    tieneReservas: false,
   },
 ];
 
-export const SANCIONES: Penalty[] = [
+/** `id` y `loanId` son codigos de la maqueta; sembrar() los pasa a UUID. */
+export const SANCIONES: Omit<Penalty, "codigo" | "loanCodigo" | "transaccionId">[] = [
   {
     id: "SAN-00028",
     loanId: "PRE-0993",
     userId: "u-ana",
-    isbn: "9788478290745",
+    isbn: "9788478290741",
     monto: 2500,
     diasAtraso: 10,
     fechaLimiteOriginal: "2026-07-04",
@@ -566,13 +559,21 @@ export const ACTIVIDAD: Activity[] = [
 
 /** Una ubicacion por sede; el Backoffice las puede editar despues. */
 const UBICACIONES: Location[] = [
-  { locationId: "LOC-MON-01", siteId: "monserrat", name: "Sala de lectura", capacity: 80, status: "active" },
-  { locationId: "LOC-BEL-01", siteId: "belgrano", name: "Sala de lectura", capacity: 50, status: "active" },
-  { locationId: "LOC-PIN-01", siteId: "pinamar", name: "Sala de lectura", capacity: 30, status: "active" },
+  { locationId: "LOC-MON-01", siteId: SEDE.monserrat, name: "Sala de lectura", capacity: 80, status: "active" },
+  { locationId: "LOC-BEL-01", siteId: SEDE.belgrano, name: "Sala de lectura", capacity: 50, status: "active" },
+  { locationId: "LOC-PIN-01", siteId: SEDE.pinamar, name: "Sala de lectura", capacity: 30, status: "active" },
 ];
 
 /** Dia en que la maqueta esta fechada; el seed se corre respecto de este dia. */
 export const FECHA_MAQUETA: FechaISO = "2026-08-26";
+
+/** Titulos con portada en datos/portadas-demo/<isbn>.jpg (imagenes de Open Library). */
+export const PORTADAS_DEMO = [
+  "9780078022159", "9780132350884", "9780134494166", "9780134757599", "9780201616224", "9780201633610", "9780321125217", "9780321965516", "9786073227254", "9788448156800", "9788478290741", "9789702611219",
+];
+/** Archivo del almacen con la portada de demo de un titulo. */
+export const archivoPortadaDemo = (isbn: string) => `demo-${isbn}.jpg`;
+const urlPortadaDemo = (isbn: string) => `/covers/${archivoPortadaDemo(isbn)}`;
 
 export interface DatosSeed {
   libros: Book[];
@@ -583,9 +584,16 @@ export interface DatosSeed {
   actividad: Activity[];
   tarifas: Tarifa[];
   ubicaciones: Location[];
-  /** Proximos numeros a usar para los ids de prestamo y sancion. */
-  secuencias: { prestamo: number; sancion: number };
 }
+
+const numeroDe = (codigo: string) => Number(codigo.replace(/\D/g, ""));
+/** UUID v4 fijo derivado de un numero: los tests y los links de la demo no cambian entre corridas. */
+const uuidDemo = (variante: string, n: number) => `00000000-0000-4000-${variante}000-${String(n).padStart(12, "0")}`;
+
+/** UUID con el que queda sembrado un prestamo de la maqueta ("PRE-1003" -> "00000000-...-000000001003"). */
+export const idPrestamoDemo = (codigo: string): string => uuidDemo("8", numeroDe(codigo));
+/** UUID con el que queda sembrada una sancion de la maqueta. */
+export const idSancionDemo = (codigo: string): string => uuidDemo("9", numeroDe(codigo));
 
 /** Datos de la maqueta con todas las fechas corridas para que "hoy" sea `hoy`. */
 export function sembrar(hoy: FechaISO): DatosSeed {
@@ -599,24 +607,31 @@ export function sembrar(hoy: FechaISO): DatosSeed {
       return `${dd}/${mm}/${aa}`;
     });
   return {
-    libros: structuredClone(LIBROS),
+    libros: LIBROS.map((l) => ({ ...l, portadaUrl: PORTADAS_DEMO.includes(l.isbn) ? urlPortadaDemo(l.isbn) : null })),
     ejemplares: structuredClone(EJEMPLARES),
     prestamos: PRESTAMOS.map((p) => ({
       ...p,
+      id: idPrestamoDemo(p.id),
+      codigo: codigoPrestamo(numeroDe(p.id)),
       fechaPrestamo: f(p.fechaPrestamo),
       fechaLimite: f(p.fechaLimite),
       fechaDevolucion: fn(p.fechaDevolucion),
     })),
-    sanciones: SANCIONES.map((p) => ({
-      ...p,
-      fechaLimiteOriginal: f(p.fechaLimiteOriginal),
-      fechaDeteccion: f(p.fechaDeteccion),
-      fechaCobro: fn(p.fechaCobro),
+    sanciones: SANCIONES.map((s) => ({
+      ...s,
+      id: idSancionDemo(s.id),
+      codigo: codigoSancion(numeroDe(s.id)),
+      loanId: idPrestamoDemo(s.loanId),
+      loanCodigo: codigoPrestamo(numeroDe(s.loanId)),
+      fechaLimiteOriginal: f(s.fechaLimiteOriginal),
+      fechaDeteccion: f(s.fechaDeteccion),
+      fechaCobro: fn(s.fechaCobro),
+      transaccionId: s.estado === "cobrada" ? `00000000-0000-4000-c000-${String(numeroDe(s.id)).padStart(12, "0")}` : null,
     })),
-    notificaciones: NOTIFICACIONES.map((n) => ({ ...n, fecha: f(n.fecha), cuerpo: texto(n.cuerpo) })),
-    actividad: ACTIVIDAD.map((a) => ({ ...a, fecha: f(a.fecha) })),
-    tarifas: [{ monto: 2500, vigenteDesde: hoy }],
+    notificaciones: NOTIFICACIONES.map((n) => ({ ...n, id: uuidDemo("a", numeroDe(n.id)), fecha: f(n.fecha), cuerpo: texto(n.cuerpo) })),
+    actividad: ACTIVIDAD.map((a) => ({ ...a, id: uuidDemo("b", numeroDe(a.id)), fecha: f(a.fecha) })),
+    // Global, con los valores del ejemplo de Backoffice; el mock del Backoffice las puede cambiar.
+    tarifas: [{ base: 5000, diaria: 500, sede: null, vigenteDesde: hoy }],
     ubicaciones: structuredClone(UBICACIONES),
-    secuencias: { prestamo: 1009, sancion: 32 },
   };
 }

@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Aviso } from "@/components/ui/Card";
-import { getNotifications, markAllRead } from "@/lib/api/notifications";
-import { useApi } from "@/lib/api/useApi";
-import { formatFecha } from "@/lib/domain/rules";
+import { mensajeDeError } from "@/lib/api/errors";
+import { getNotifications, getUnreadCount, markAllRead } from "@/lib/api/notifications";
+import { useApi } from "@/lib/api/consultas";
+import { formatFecha } from "@/lib/formato";
 import type { Notification, TipoNotificacion } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -24,9 +25,11 @@ export function BotonNotificaciones() {
   const [abierto, setAbierto] = useState(false);
   const contenedor = useRef<HTMLDivElement>(null);
 
-  const { datos, error } = useApi(() => getNotifications(), []);
-  const notificaciones = datos ?? [];
-  const noLeidas = notificaciones.filter((n) => !n.leida).length;
+  // Las 5 mas recientes para el desplegable; el contador sale del backend.
+  const { datos, error } = useApi(["notificaciones", "recientes"], () => getNotifications("todas", undefined, 5));
+  const { datos: noLeidas = 0 } = useApi(["notificaciones", "sin-leer"], getUnreadCount);
+  const notificaciones = datos?.items ?? [];
+  const [errorMarcar, setErrorMarcar] = useState<string | null>(null);
 
   useEffect(() => {
     if (!abierto) return;
@@ -77,7 +80,10 @@ export function BotonNotificaciones() {
             {noLeidas > 0 && (
               <button
                 type="button"
-                onClick={() => markAllRead().catch(() => {})}
+                onClick={() => {
+                  setErrorMarcar(null);
+                  markAllRead().catch((e) => setErrorMarcar(mensajeDeError(e)));
+                }}
                 className="text-xs font-semibold text-secundario hover:text-institucional"
               >
                 Marcar leídas
@@ -85,6 +91,11 @@ export function BotonNotificaciones() {
             )}
           </div>
 
+          {errorMarcar && (
+            <div className="p-3">
+              <Aviso tono="error">{errorMarcar}</Aviso>
+            </div>
+          )}
           {error ? (
             <div className="p-3">
               <Aviso tono="error">{error}</Aviso>

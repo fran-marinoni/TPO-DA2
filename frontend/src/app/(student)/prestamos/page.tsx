@@ -13,15 +13,12 @@ import {
   SinResultados,
   TablaDatos,
 } from "@/components/ui/Tabla";
-import {
-  detalleEstadoPrestamo,
-  formatFecha,
-  nombreSede,
-} from "@/lib/domain/rules";
-import type { LoanView } from "@/lib/domain/types";
+import { detalleEstadoPrestamo, formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { getLoans } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
+import { getLoans, getLoanStats } from "@/lib/api/loans";
+import { useApi, useListado } from "@/lib/api/consultas";
+import { CargarMas } from "@/components/ui/CargarMas";
 
 /* ---------------------------------------------------------------
    Pantalla 07: seguimiento de los prestamos del estudiante.
@@ -31,15 +28,6 @@ import { useApi } from "@/lib/api/useApi";
    --------------------------------------------------------------- */
 
 type Filtro = "activos" | "vencidos" | "devueltos" | "todos";
-
-function cumple(prestamo: LoanView, filtro: Filtro): boolean {
-  if (filtro === "activos") return !prestamo.fechaDevolucion;
-  if (filtro === "vencidos") {
-    return !prestamo.fechaDevolucion && prestamo.diasAtraso > 0;
-  }
-  if (filtro === "devueltos") return prestamo.fechaDevolucion !== null;
-  return true;
-}
 
 const VACIO: Record<Filtro, { titulo: string; detalle: string }> = {
   activos: {
@@ -63,15 +51,16 @@ const VACIO: Record<Filtro, { titulo: string; detalle: string }> = {
 export default function MisPrestamos() {
   const [filtro, setFiltro] = useState<Filtro>("todos");
 
-  const { datos, error } = useApi(() => getLoans(), []);
-  const mis = datos ?? [];
-  const visibles = mis.filter((p) => cumple(p, filtro));
+  // Filtra y cuenta el backend: el estudiante solo ve lo propio (sale del token).
+  const conteo = useApi(["prestamos", "stats", {}], () => getLoanStats());
+  const lista = useListado(["prestamos", { estado: filtro }], (cursor) => getLoans({ estado: filtro }, cursor));
+  const visibles = lista.items ?? [];
 
   const opciones: Opcion<Filtro>[] = [
-    { id: "activos", etiqueta: "Activos", cantidad: mis.filter((p) => cumple(p, "activos")).length },
-    { id: "vencidos", etiqueta: "Vencidos", cantidad: mis.filter((p) => cumple(p, "vencidos")).length },
-    { id: "devueltos", etiqueta: "Devueltos", cantidad: mis.filter((p) => cumple(p, "devueltos")).length },
-    { id: "todos", etiqueta: "Todos", cantidad: mis.length },
+    { id: "activos", etiqueta: "Activos", cantidad: conteo.datos?.activos },
+    { id: "vencidos", etiqueta: "Vencidos", cantidad: conteo.datos?.vencidos },
+    { id: "devueltos", etiqueta: "Devueltos", cantidad: conteo.datos?.devueltos },
+    { id: "todos", etiqueta: "Todos", cantidad: conteo.datos?.todos },
   ];
 
   return (
@@ -84,8 +73,8 @@ export default function MisPrestamos() {
       </Cabecera>
 
       <Contenido>
-        {!datos ? (
-          <SinDatos error={error} />
+        {!lista.items ? (
+          <SinDatos error={lista.error} />
         ) : (
           <>
         <Tabs
@@ -115,7 +104,7 @@ export default function MisPrestamos() {
                   render: (p) => (
                     <CeldaDoble
                       principal={p.libro.titulo}
-                      detalle={<Mono>{p.id}</Mono>}
+                      detalle={<Mono>{p.codigo}</Mono>}
                     />
                   ),
                 },
@@ -168,6 +157,7 @@ export default function MisPrestamos() {
               ]}
             />
           </Card>
+          <CargarMas hayMas={lista.hayMas} cargando={lista.cargandoMas} onCargar={lista.cargarMas} />
         </div>
           </>
         )}

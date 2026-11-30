@@ -4,9 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { logout } from "@/lib/api/auth";
 import type { User } from "@/lib/domain/types";
-import { getLoans } from "@/lib/api/loans";
-import { getPenalties } from "@/lib/api/penalties";
-import { useApi } from "@/lib/api/useApi";
+import { getLoanStats } from "@/lib/api/loans";
+import { getPenaltyStats } from "@/lib/api/penalties";
+import { useApi } from "@/lib/api/consultas";
 import { esActivo, navDe, subtituloMarca, type ItemNav } from "./nav";
 
 /* ---------------------------------------------------------------
@@ -27,17 +27,15 @@ export function Sidebar({
   const items = navDe(usuario.rol);
   const rol = usuario.rol;
 
-  // Los badges fallan en silencio: un error de red no debe romper el menu.
-  const { datos: activos } = useApi(
-    () => (rol === "estudiante" ? getLoans({ estado: "activos" }) : Promise.resolve([])),
-    [rol],
-  );
-  const { datos: pendientes } = useApi(() => getPenalties({ estado: "pendientes" }), [rol]);
+  // Contadores calculados en el backend (no se bajan listas para contar). Si fallan,
+  // el badge no se muestra: un error de red no debe romper el menu.
+  const { datos: prestamos } = useApi(["prestamos", "stats", {}], () => getLoanStats());
+  const { datos: sanciones } = useApi(["sanciones", "stats", ""], () => getPenaltyStats());
 
   const badges: Record<NonNullable<ItemNav["badge"]>, number> = {
-    prestamos: activos?.length ?? 0,
-    sanciones: pendientes?.length ?? 0,
-    vencidos: pendientes?.length ?? 0,
+    prestamos: rol === "estudiante" ? (prestamos?.activos ?? 0) : 0,
+    sanciones: sanciones?.pendientes ?? 0,
+    vencidos: sanciones?.pendientes ?? 0,
   };
 
   async function cerrarSesion() {
@@ -155,10 +153,4 @@ export function BottomNav({ usuario }: { usuario: User }) {
       })}
     </nav>
   );
-}
-
-/** Contador de vencidos para el panel del bibliotecario. */
-export function useVencidos(): number {
-  const { datos } = useApi(() => getLoans({ estado: "vencidos" }), []);
-  return datos?.length ?? 0;
 }

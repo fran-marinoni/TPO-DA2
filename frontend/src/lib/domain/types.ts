@@ -1,14 +1,16 @@
 /* ---------------------------------------------------------------
-   Modelo de dominio del modulo Biblioteca.
-   Las formas replican los contratos del CORE Gateway documentados
-   en UADEnet_Biblioteca_Grupo3.xlsx para que el dia que exista el
-   backend real solo haya que cambiar el cuerpo de lib/api/*.
+   Modelo de vista del portal (en castellano, como las pantallas).
+   No es una copia del backend: lib/api/adaptadores.ts lo arma a
+   partir de los DTO de la API, tipados con lib/api/esquema.d.ts
+   (generado desde library/openapi.yaml con `npm run gen:api`).
+   Si el contrato cambia, TypeScript marca el adaptador.
    --------------------------------------------------------------- */
 
 /** Fecha en formato ISO corto: "2026-08-26". */
 export type FechaISO = string;
 
-export type SedeId = "monserrat" | "belgrano" | "pinamar";
+/** Id de sede: las sedes vienen de la API (/sites), no se fijan en el front. */
+export type SedeId = string;
 
 export interface Sede {
   id: SedeId;
@@ -34,14 +36,8 @@ export interface User {
   etiqueta: string;
 }
 
-export type Categoria =
-  | "Programación"
-  | "Arquitectura"
-  | "Bases de datos"
-  | "Sistemas"
-  | "UX"
-  | "Redes"
-  | "Algoritmos";
+/** Categoria del catalogo: la lista valida la da la API (/categories?all=true). */
+export type Categoria = string;
 
 export interface Book {
   isbn: string;
@@ -53,12 +49,13 @@ export interface Book {
   descripcion: string;
   /** false cuando el titulo fue dado de baja del catalogo (se puede reactivar). */
   activo: boolean;
+  /** URL de la portada; null si el titulo no tiene. */
+  portadaUrl: string | null;
 }
 
 export type EstadoEjemplar =
   | "disponible"
   | "prestado"
-  | "reservado"
   | "mantenimiento"
   | "baja";
 
@@ -78,8 +75,10 @@ export type EstadoPrestamo =
   | "devuelto";
 
 export interface Loan {
-  /** Ej. "PRE-1003". */
+  /** UUID: va en las rutas (/prestamos/{id}) y en las llamadas a la API. */
   id: string;
+  /** Codigo legible para mostrar, ej. "PRE-1003". */
+  codigo: string;
   isbn: string;
   /** Codigo del ejemplar asignado. */
   copia: string;
@@ -91,16 +90,18 @@ export interface Loan {
   renovaciones: number;
   /** Codigo que el estudiante presenta en el mostrador, ej. "RET-482910". */
   codigoRetiro: string;
-  /** true cuando hay reservas sobre el titulo y no se puede renovar. */
-  tieneReservas: boolean;
 }
 
 export type EstadoSancion = "pendiente" | "cobrada";
 
 export interface Penalty {
-  /** Ej. "SAN-00031". */
+  /** UUID: va en las rutas (/sanciones/{id}) y en las llamadas a la API. */
   id: string;
+  /** Codigo legible para mostrar, ej. "SAN-00031". */
+  codigo: string;
   loanId: string;
+  /** Codigo legible del prestamo, ej. "PRE-1001". */
+  loanCodigo: string;
   userId: string;
   isbn: string;
   monto: number;
@@ -145,6 +146,7 @@ export interface PaymentReceipt {
   /** Nro. de operacion, ej. "OP-77301148". */
   operacion: string;
   penaltyId: string;
+  penaltyCodigo: string;
   monto: number;
   metodo: MetodoPago;
   fecha: FechaISO;
@@ -158,7 +160,7 @@ export interface BookWithStock extends Book {
   disponibles: number;
   prestados: number;
   /** Ejemplares disponibles por sede. */
-  porSede: Record<SedeId, number>;
+  porSede: Record<SedeId, number | undefined>;
 }
 
 /** Prestamo enriquecido con libro, estudiante, estado calculado y dias. */
@@ -169,6 +171,10 @@ export interface LoanView extends Loan {
   diasRestantes: number;
   diasAtraso: number;
   sancion: Penalty | null;
+  /** Lo decide el backend: si se puede renovar hoy y, si no, por que. */
+  renovacion: { puede: boolean; motivo: string | null };
+  /** Multa que generaria devolverlo hoy, calculada por el backend con la tarifa de la sede; null si no corresponde. */
+  multaPrevista: number | null;
 }
 
 /** Sancion enriquecida con libro y estudiante. */

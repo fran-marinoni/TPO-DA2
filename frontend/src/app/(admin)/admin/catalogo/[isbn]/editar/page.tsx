@@ -1,14 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { BotonLink } from "@/components/ui/Boton";
 import { Aviso, Card } from "@/components/ui/Card";
 import { SinResultados } from "@/components/ui/Tabla";
 import { SinDatos } from "@/components/ui/SinDatos";
-import { getBook, updateBook } from "@/lib/api/books";
-import { useApi } from "@/lib/api/useApi";
+import { aplicarCambioPortada, getBook, updateBook } from "@/lib/api/books";
+import { useApi } from "@/lib/api/consultas";
 import { useSedeActiva } from "@/lib/sedeActiva";
 import { FormularioLibro, type DatosLibro } from "../../FormularioLibro";
 
@@ -22,10 +22,12 @@ import { FormularioLibro, type DatosLibro } from "../../FormularioLibro";
 
 export default function EditarLibro() {
   const { isbn } = useParams<{ isbn: string }>();
+  // El alta redirige aca con ?portada=fallo si el libro se creo pero la imagen no se pudo subir.
+  const fallaPortada = useSearchParams().get("portada") === "fallo";
   const router = useRouter();
   const sedeActiva = useSedeActiva();
 
-  const { datos: libro, error, cargando } = useApi(() => getBook(isbn), [isbn]);
+  const { datos: libro, error, cargando } = useApi(["getBook", isbn], () => getBook(isbn));
 
   if (!libro && (cargando || error)) {
     return (
@@ -72,6 +74,7 @@ export default function EditarLibro() {
       categoria: datos.categoria,
       descripcion: datos.descripcion,
     });
+    await aplicarCambioPortada(isbn, datos.portada);
     router.push("/admin/catalogo");
   }
 
@@ -103,7 +106,16 @@ export default function EditarLibro() {
               cantidad: "1",
               descripcion: libro.descripcion,
             }}
+            portadaActual={libro.portadaUrl}
             avisoExtra={
+              <>
+              {fallaPortada && (
+                <div className="mb-3">
+                  <Aviso tono="error">
+                    El libro se guardó, pero no pudimos subir la portada. Elegila de nuevo y guardá.
+                  </Aviso>
+                </div>
+              )}
               <Aviso tono="info">
                 Los ejemplares físicos se administran desde la vista Ejemplares,
                 no desde esta pantalla. Este título tiene {libro.totales}{" "}
@@ -117,6 +129,7 @@ export default function EditarLibro() {
                   Ir a Ejemplares
                 </Link>
               </Aviso>
+              </>
             }
             onGuardar={guardar}
           />

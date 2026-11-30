@@ -1,92 +1,131 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import express from "express";
-import { CoreHttp, CoreNoDisponible, SaldoInsuficiente } from "./core.js";
+import { CoreHttp, CoreNoDisponible, EventoRechazado, SaldoInsuficiente, SinBilletera, type EventoUadenet } from "./core.js";
+import { ClienteServicio } from "./servicio.js";
 
-const CLAVE = "svc-test";
+/* CORE falso con el contrato real: token de servicio, Idempotency-Key, problem+json. */
 const recibido: { ruta: string; headers: Record<string, unknown>; body: unknown }[] = [];
 let modo = "ok";
+let tokensEmitidos = 0;
+let tokenVigente = "";
 let server: Server;
 let core: CoreHttp;
 
 before(async () => {
   const app = express();
   app.use(express.json());
+  app.post("/internal/v1/service-auth/token", (req, res) => {
+    if (req.body?.clientId !== "library-service" || req.body?.clientSecret !== "secreto") {
+      res.status(401).json({ code: "AUTH_INVALID_CLIENT" });
+      return;
+    }
+    tokenVigente = `tok-${++tokensEmitidos}`;
+    res.json({ accessToken: tokenVigente, expiresIn: 900, tokenType: "Bearer" });
+  });
   app.use((req, res, next) => {
     recibido.push({ ruta: req.originalUrl, headers: req.headers, body: req.body });
-    if (req.header("x-service-key") !== CLAVE) { res.status(401).json({ code: "UNAUTHORIZED" }); return; }
+    if (req.header("authorization") !== `Bearer ${tokenVigente}`) {
+      res.status(401).json({ code: "UNAUTHORIZED" });
+      return;
+    }
     next();
   });
-  app.get("/internal/v1/users", (_req, res) => {
-    res.json([{ id: "u-ana", name: "Ana Garcia", email: "ana@uade.edu.ar", studentId: "L1", nationalId: "1", role: "librarian", defaultSiteId: "belgrano", initials: "AG", label: "Bibliotecaria" }]);
+  app.get("/internal/v1/wallet-transactions/by-reference", (_req, res) => {
+    if (modo === "timeout-entro" || modo === "5xx-entro") res.json({ transactionId: "tx-reconciliado", status: "POSTED" });
+    else res.status(404).json({ code: "WALLET_TRANSACTION_NOT_FOUND" });
   });
-  app.post("/internal/v1/wallets/:id/debits", (_req, res) => {
-    if (modo === "fondos") res.status(409).json({ code: "INSUFFICIENT_FUNDS" });
-    else if (modo === "5xx") res.status(503).json({ code: "X" });
-    else if (modo === "sinop") res.status(201).json({ balance: "0.00" });
-    else if (modo === "idem") res.status(409).json({ code: "IDEMPOTENCY_CONFLICT" });
-    else res.status(201).json({ operationId: "OP-9", balance: "0.00" });
+  app.post("/internal/v1/wallets/:id/debits", async (_req, res) => {
+    if (modo === "sin-saldo") res.status(422).json({ code: "WALLET_INSUFFICIENT_FUNDS" });
+    else if (modo === "sin-billetera") res.status(404).json({ code: "WALLET_NOT_FOUND" });
+    else if (modo === "duplicado") res.status(409).json({ code: "DUPLICATE_REFERENCE", transactionId: "tx-previo" });
+    else if (modo === "5xx" || modo === "5xx-entro") res.status(503).json({ code: "X" });
+    else if (modo === "timeout-entro") await new Promise((r) => setTimeout(r, 400));
+    else if (modo === "vencido") { tokenVigente = "rotado"; res.status(401).json({ code: "UNAUTHORIZED" }); }
+    else res.status(201).json({ transactionId: "tx-1", status: "POSTED", balanceAfter: "0.00" });
   });
-  app.post("/internal/v1/events", (_req, res) => { res.status(202).json({ accepted: true }); });
+  app.post("/internal/v1/events", (_req, res) => {
+    if (modo === "evento-invalido") res.status(400).json({ code: "EVENT_SCHEMA_INVALID" });
+    else res.status(202).json({ eventId: "x", status: "ACCEPTED" });
+  });
   server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
-  core = new CoreHttp(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, CLAVE);
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const cliente = new ClienteServicio({ tokenUrl: url, clientId: "library-service", clientSecret: "secreto", timeoutMs: 200 });
+  core = new CoreHttp({ url, cliente }, { lectores: async () => [], buscarLectores: async () => [] });
 });
 after(() => { server.close(); });
+beforeEach(() => { modo = "ok"; });
 
-describe("CoreHttp", () => {
-  test("debitar envía el body exacto de la planilla", async () => {
-    const r = await core.debitar("u-ana", 2500, "SAN-00031", "corr-1");
-    assert.deepEqual(r, { operacion: "OP-9" });
+const evento: EventoUadenet = {
+  specVersion: "1.0", eventId: "3f8b39be-4050-4e3f-95d0-b6ed6c12ce9f", eventType: "library.penalty.applied.v1", source: "library",
+  occurredAt: "2026-11-06T12:00:00.000Z", subject: "user/u-ana", correlationId: "8a3c4e44-2d4b-4b52-9a07-0a3b6a1f2c11",
+  causationId: null, actor: { type: "service", id: "library-service" },
+  data: { userId: "u-ana", loanId: "l-1", daysLate: 9, amount: "2500.00", currency: "ARS" },
+};
+
+describe("CoreHttp (contrato del CORE real)", () => {
+  test("debitar: Bearer de servicio, Idempotency-Key = sanción y body del contrato", async () => {
+    const r = await core.debitar("u-ana", 2500, "pen-1", "corr-1", { loanId: "l-1", codigo: "SAN-00031" });
+    assert.deepEqual(r, { transaccion: "tx-1" });
     const ult = recibido.at(-1)!;
     assert.equal(ult.ruta, "/internal/v1/wallets/u-ana/debits");
-    assert.deepEqual(ult.body, { amount: "2500.00", currency: "ARS", concept: "LIBRARY_FINE", sourceModule: "library", externalReference: "penalty/SAN-00031" });
+    assert.equal(ult.headers.authorization, `Bearer ${tokenVigente}`);
+    assert.equal(ult.headers["idempotency-key"], "pen-1");
+    assert.equal(ult.headers["x-service-name"], "library-service");
     assert.equal(ult.headers["x-correlation-id"], "corr-1");
-    assert.equal(ult.headers["x-service-key"], CLAVE);
+    assert.equal(ult.headers["x-service-key"], undefined);
+    assert.deepEqual(ult.body, {
+      amount: "2500.00", currency: "ARS", concept: "LIBRARY_FINE", sourceModule: "library", externalReference: "penalty/pen-1",
+      description: "Multa de biblioteca SAN-00031", metadata: { penaltyId: "pen-1", loanId: "l-1" },
+    });
   });
 
-  test("2xx sin operationId → CoreNoDisponible", async () => {
-    modo = "sinop";
-    await assert.rejects(core.debitar("u-ana", 2500, "SAN-1", "c"), CoreNoDisponible);
-    modo = "ok";
+  test("el token se reusa entre pedidos y se renueva solo ante un 401", async () => {
+    const antes = tokensEmitidos;
+    await core.debitar("u-ana", 1, "pen-a", "c");
+    await core.debitar("u-ana", 1, "pen-b", "c");
+    assert.equal(tokensEmitidos, antes, "no pide token nuevo mientras el vigente sirve");
+    modo = "vencido";
+    await core.debitar("u-ana", 1, "pen-c", "c").catch(() => undefined);
+    assert.equal(tokensEmitidos, antes + 1, "ante 401 pide otro y reintenta una vez");
   });
 
-  test("409 INSUFFICIENT_FUNDS → SaldoInsuficiente; 5xx → CoreNoDisponible", async () => {
-    modo = "fondos";
-    await assert.rejects(core.debitar("u-ana", 2500, "SAN-1", "c"), SaldoInsuficiente);
+  test("422 WALLET_INSUFFICIENT_FUNDS → SaldoInsuficiente; 404 WALLET_NOT_FOUND → SinBilletera", async () => {
+    modo = "sin-saldo";
+    await assert.rejects(core.debitar("u-ana", 2500, "pen-2", "c"), SaldoInsuficiente);
+    modo = "sin-billetera";
+    await assert.rejects(core.debitar("u-ana", 2500, "pen-2", "c"), SinBilletera);
+  });
+
+  test("409 DUPLICATE_REFERENCE → adopta el transactionId del cobro existente", async () => {
+    modo = "duplicado";
+    assert.deepEqual(await core.debitar("u-ana", 2500, "pen-3", "c"), { transaccion: "tx-previo" });
+  });
+
+  test("timeout o 5xx: si by-reference muestra que el débito entró, se adopta; si no, CoreNoDisponible", async () => {
+    modo = "timeout-entro";
+    assert.deepEqual(await core.debitar("u-ana", 2500, "pen-4", "c"), { transaccion: "tx-reconciliado" });
+    modo = "5xx-entro";
+    assert.deepEqual(await core.debitar("u-ana", 2500, "pen-4", "c"), { transaccion: "tx-reconciliado" });
     modo = "5xx";
-    await assert.rejects(core.debitar("u-ana", 2500, "SAN-1", "c"), CoreNoDisponible);
-    modo = "ok";
+    await assert.rejects(core.debitar("u-ana", 2500, "pen-5", "c"), CoreNoDisponible);
   });
 
-  test("servidor apagado → CoreNoDisponible", async () => {
-    const caido = new CoreHttp("http://127.0.0.1:1", CLAVE);
-    await assert.rejects(caido.lectores(["u-ana"], "c"), CoreNoDisponible);
-  });
-
-  test("otro estado inesperado → Error comun (bug, no caida)", async () => {
-    modo = "idem";
-    await assert.rejects(core.debitar("u-ana", 2500, "SAN-1", "c"), (e: Error) => !(e instanceof CoreNoDisponible) && !(e instanceof SaldoInsuficiente) && /409/.test(e.message) && /IDEMPOTENCY_CONFLICT/.test(e.message));
-    modo = "ok";
-    await assert.rejects(new CoreHttp(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, "mala").lectores(["u"], "c"), /401/);
-  });
-
-  test("lectores y buscarLectores mapean el DTO a Lector", async () => {
-    const [l] = await core.lectores(["u-ana"], "c");
-    assert.deepEqual(l, { id: "u-ana", nombre: "Ana Garcia", email: "ana@uade.edu.ar", legajo: "L1", dni: "1", rol: "bibliotecario", sedeDefault: "belgrano", iniciales: "AG", etiqueta: "Bibliotecaria" });
-    assert.equal(recibido.at(-1)!.ruta, "/internal/v1/users?ids=u-ana");
-    await core.buscarLectores("ana g", "c");
-    assert.equal(recibido.at(-1)!.ruta, "/internal/v1/users?q=ana+g");
-  });
-
-  test("publicarEvento envía eventType, source 'library', subject 'user/u-ana' y data.daysLate numérico", async () => {
-    const evento = { eventType: "library.penalty.applied.v1", source: "library", subject: "user/u-ana", data: { userId: "u-ana", loanId: "PRE-1", daysLate: 9, amount: "2500.00", currency: "ARS" } } as const;
-    await core.publicarEvento(evento, "c");
+  test("publicarEvento manda el envelope con Idempotency-Key = eventId; 4xx → EventoRechazado", async () => {
+    await core.publicarEvento(evento, evento.correlationId);
     const ult = recibido.at(-1)!;
     assert.equal(ult.ruta, "/internal/v1/events");
+    assert.equal(ult.headers["idempotency-key"], evento.eventId);
     assert.deepEqual(ult.body, evento);
-    assert.equal(typeof (ult.body as typeof evento).data.daysLate, "number");
+    modo = "evento-invalido";
+    await assert.rejects(core.publicarEvento(evento, evento.correlationId), EventoRechazado);
+  });
+
+  test("credenciales inválidas → CoreNoDisponible con el motivo", async () => {
+    const malo = new ClienteServicio({ tokenUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, clientId: "library-service", clientSecret: "mal" });
+    await assert.rejects(malo.pedir("GET", "http://127.0.0.1:1/x", { correlationId: "c" }), /rechazó las credenciales/);
   });
 });

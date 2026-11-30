@@ -9,8 +9,9 @@ import { Mono, SinResultados } from "@/components/ui/Tabla";
 import { SinDatos } from "@/components/ui/SinDatos";
 import { getLoan } from "@/lib/api/loans";
 import { useUsuarioActual } from "@/lib/api/sesion";
-import { useApi } from "@/lib/api/useApi";
-import { formatFecha, nombreSede } from "@/lib/domain/rules";
+import { useApi } from "@/lib/api/consultas";
+import { formatFecha } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 
 /* ---------------------------------------------------------------
    Pantalla 06: comprobante del prestamo recien generado.
@@ -29,7 +30,7 @@ const MIGAS = [
 export default function Comprobante() {
   const { id } = useParams<{ id: string }>();
   const usuario = useUsuarioActual();
-  const { datos: prestamo, error, cargando } = useApi(() => getLoan(id), [id]);
+  const { datos: prestamo, error, cargando } = useApi(["getLoan", id], () => getLoan(id));
   const estudiante = prestamo?.estudiante ?? usuario;
 
   if (!prestamo && (cargando || error)) {
@@ -89,7 +90,7 @@ export default function Comprobante() {
             <div className="rounded-[12px] border border-borde-suave px-4">
               <Datos>
                 <Dato label="Préstamo" destacado>
-                  <Mono>{prestamo.id}</Mono>
+                  <Mono>{prestamo.codigo}</Mono>
                 </Dato>
                 <Dato label="Estudiante" destacado>
                   {estudiante.nombre}

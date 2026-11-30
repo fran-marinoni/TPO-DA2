@@ -1,63 +1,85 @@
-# UADEnet · Biblioteca Universitaria
+# UADEnet · Biblioteca (Módulo 3)
 
-Módulo 3 (Biblioteca) de UADEnet: frontend, backend, y simulaciones locales del
-CORE y del Backoffice con los que se integra. Cubre los perfiles **estudiante**
-(catálogo, préstamos, sanciones, notificaciones) y **bibliotecario** (catálogo,
-stock por sede, préstamos, devoluciones, sanciones).
+Módulo Biblioteca de UADEnet: catálogo con stock por sede, préstamos y renovaciones,
+devolución en mostrador, sanciones por atraso con cobro automático desde la billetera
+institucional del CORE, avisos al estudiante y panel de la bibliotecaria.
 
-Facultad de Ingeniería y Ciencias Exactas · Desarrollo de Aplicaciones II · Grupo 3
-Barbieri · Brandt · Buiz · Marinoni · Sanguineti
+Desarrollo de Aplicaciones II · UADE · Grupo 3 · Barbieri · Brandt · Buiz · Marinoni · Sanguineti
 
-## Componentes
+- **Versión integrada** (CORE de G10 y Backoffice de G8 reales): https://asignia.app/uade-net/
+- **Demo** (CORE y Backoffice simulados, la misma que se levanta en local): https://asignia.app/uade-net-demo/
+- **Informe de vistas, arquitectura e integraciones:** [`docs/entregas/informe-vistas-arquitectura-integraciones.pdf`](docs/entregas/informe-vistas-arquitectura-integraciones.pdf)
 
-Monorepo con npm workspaces. `core/`, `library/` y `backoffice/` tienen su README.
+## Arquitectura en una mirada
+
+```
+ Portal de la Biblioteca (Next.js 15)
+        │  /api/v1/library/*  + JWT
+        ▼
+ CORE (G10): Auth · API Gateway · Billetera · Bus de eventos
+        │  reenvía con X-User-*, X-Correlation-Id y X-Core-Signature (HMAC)
+        ▼
+ Biblioteca (library/, Express 5 + TypeScript) ──► MariaDB 11.4 (privada del módulo)
+        │   ├─ débito de multas idempotente ─────────► Billetera del CORE
+        │   ├─ library.penalty.applied.v1 (outbox) ──► Bus de eventos del CORE
+        │   └─ sedes, personas y tarifa de la multa ─► Backoffice (G8)
+        ◄── eventos del Backoffice por webhook firmado (o cola RabbitMQ en local)
+```
+
+- Capas en `library/src`: `http/` (rutas, validación, auth) → `servicios/` (casos de uso) → `dominio/` (reglas puras) → `datos/` (repositorio MariaDB o en memoria) e `integracion/` (clientes del CORE y el Backoffice).
+- La Biblioteca no tiene usuarios ni saldos propios: la identidad y el dinero son del CORE; sedes, personas y tarifas, del Backoffice.
+- `core/` y `backoffice/` son **simuladores** de los módulos de los otros grupos que respetan sus contratos. Pasar a los reales es cambiar variables de entorno (ver más abajo).
+- Detalle completo en el informe y en [`docs/integracion.md`](docs/integracion.md).
+
+## Estructura del repositorio
+
+| Ruta | Contenido |
+|---|---|
+| `frontend/` | Portal de la Biblioteca (Next.js 15, React 19, TanStack Query, Tailwind 4) |
+| `library/` | API de la Biblioteca, migraciones, seed de la demo y contratos OpenAPI (`openapi.yaml`, `openapi-integraciones.yaml`) |
+| `core/` | CORE simulado |
+| `backoffice/` | Backoffice simulado y publicador de eventos de prueba |
+| `docker-compose.yml`, `docker/` | MariaDB y RabbitMQ para desarrollo |
+| `docs/` | Contratos de integración, estado de la integración, detalles del proyecto |
+| `docs/entregas/` | Entregables de la materia (mockups, planillas, informes en PDF) |
+| `docs/informe/` | Fuente HTML y capturas del informe (`generar-pdf.cjs` lo regenera) |
+
+## Qué se levanta
+
+Es un monorepo con npm workspaces. Un solo comando levanta los cuatro procesos:
 
 | Carpeta | Qué es | Puerto |
 |---|---|---|
-| `frontend/` | Next.js 15 + React 19. Pantallas de estudiante y bibliotecario; habla solo con el CORE por HTTP | 3000 |
-| `core/` | CORE simulado: login con JWT, Gateway hacia la Biblioteca, billetera, eventos, usuarios | 4000 (solo 127.0.0.1) |
-| `library/` | Biblioteca, el producto real: rutas, servicios con las reglas de negocio, repositorio MariaDB, consumidor RabbitMQ | 4001 (solo 127.0.0.1) |
-| `backoffice/` | Backoffice simulado: CLI que publica mensajes en RabbitMQ | — |
-| `docs/` | `integracion.md` (contratos entre módulos) y specs | — |
+| `frontend/` | Pantallas del estudiante y de la bibliotecaria (Next.js) | 3000 |
+| `core/` | CORE simulado: login, Gateway, billetera y eventos | 4000 |
+| `library/` | API de la Biblioteca | 4001 |
+| `backoffice/` | Backoffice simulado: sedes, personas y tarifa de la multa | 4002 |
 
-## Qué necesitás
+RabbitMQ y MariaDB corren en Docker.
 
-| Herramienta | Versión | Para qué |
-|---|---|---|
-| [Node.js](https://nodejs.org) | **22 o superior** (trae npm 10) | frontend, CORE, Biblioteca y Backoffice |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | cualquiera reciente, con Docker Compose | RabbitMQ y MariaDB |
-| Git | cualquiera | clonar el repo |
+## Requisitos
 
-Además, estos puertos tienen que estar libres: **3000** (frontend), **4000**
-(CORE), **4001** (Biblioteca), **5672** y **15672** (RabbitMQ) y **3306**
-(MariaDB).
+| Herramienta | Versión |
+|---|---|
+| [Node.js](https://nodejs.org) | 22 o superior (trae npm 10) |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | reciente, con Docker Compose |
 
-Para comprobar las versiones:
+Estos puertos tienen que estar libres: **3000**, **4000**, **4001**, **4002**, **3306** (MariaDB), **5672** y **15672** (RabbitMQ).
 
 ```bash
 node --version      # v22.x o mayor
-docker --version
 docker compose version
 ```
 
-## Instalación desde cero (una sola vez)
+## Instalación (una sola vez)
 
-1. **Clonar el repo y entrar a la carpeta.**
-
-   ```bash
-   git clone https://github.com/FranciscoBuiz/biblioteca-uadenet-grupo3.git
-   cd biblioteca-uadenet-grupo3
-   ```
-
-2. **Instalar las dependencias.** Se hace una sola vez, en la raíz; npm instala
-   las de los cuatro componentes (workspaces).
+1. **Instalar las dependencias** en la raíz del proyecto. npm instala las de los cuatro componentes.
 
    ```bash
    npm install
    ```
 
-3. **Crear los archivos de configuración** copiando los de ejemplo. Los valores de
-   ejemplo ya funcionan para desarrollo local; no hace falta editarlos.
+2. **Crear los archivos de configuración** copiando los de ejemplo. Los valores de ejemplo ya funcionan en local; no hace falta editarlos.
 
    En Git Bash, macOS o Linux:
 
@@ -65,6 +87,7 @@ docker compose version
    cp .env.example .env
    cp core/.env.example core/.env
    cp library/.env.example library/.env
+   cp backoffice/.env.example backoffice/.env
    cp frontend/.env.example frontend/.env
    ```
 
@@ -74,168 +97,101 @@ docker compose version
    Copy-Item .env.example .env
    Copy-Item core/.env.example core/.env
    Copy-Item library/.env.example library/.env
+   Copy-Item backoffice/.env.example backoffice/.env
    Copy-Item frontend/.env.example frontend/.env
    ```
 
-4. **Abrir Docker Desktop** y esperar a que diga que está corriendo (en Windows,
-   el ícono de la ballena deja de animarse).
-
-5. **Levantar RabbitMQ y MariaDB.** La primera vez descarga las imágenes y tarda
-   unos minutos.
+3. **Abrir Docker Desktop**, esperar a que diga que está corriendo y levantar RabbitMQ y MariaDB. La primera vez descarga las imágenes y tarda unos minutos.
 
    ```bash
    docker compose up -d
    docker compose ps          # los dos servicios tienen que figurar "running"
    ```
 
-La primera vez que arranca la Biblioteca crea sola las tablas en MariaDB y carga
-los datos de la demo; no hay que correr ningún script de base de datos.
+No hay que correr scripts de base de datos. La primera vez que arranca, la Biblioteca crea las tablas y carga los datos de la demo.
 
-## Cómo ejecutarlo (cada vez)
+## Cómo correrlo
 
-1. Abrir Docker Desktop.
-2. En la raíz del proyecto:
-
-   ```bash
-   docker compose up -d       # RabbitMQ y MariaDB (si ya estaban, no hace nada)
-   npm run dev                # frontend, CORE y Biblioteca en paralelo
-   ```
-
-3. Abrir **http://localhost:3000** e iniciar sesión con una de las
-   [cuentas de la demo](#cuentas-de-la-demo). Usá `localhost`, no `127.0.0.1`:
-   el CORE solo acepta pedidos (CORS) desde ese origen.
-
-Para saber si arrancó bien, en la terminal de `npm run dev` tienen que aparecer:
-
-- `[library] consumidor RabbitMQ listo (cola library.backoffice)`
-- `[core] escuchando en 127.0.0.1:4000` y `[library] escuchando en 127.0.0.1:4001`
-- `Ready` del frontend (Next.js)
-
-**Para detenerlo:** `Ctrl+C` en la terminal de `npm run dev`, y
-`docker compose stop` para apagar RabbitMQ y MariaDB (los datos se conservan).
-
-## Problemas comunes
-
-| Síntoma | Causa y solución |
-|---|---|
-| `RabbitMQ no disponible …; reintento en 5 s` en el log | RabbitMQ está apagado. Correr `docker compose up -d`; la Biblioteca se reconecta sola. Mientras tanto la app funciona igual |
-| La Biblioteca termina con `No se pudo conectar a MariaDB` | MariaDB está apagada o Docker Desktop no está abierto. Abrir Docker y correr `docker compose up -d` |
-| `error during connect … dockerDesktopLinuxEngine` | Docker Desktop no está corriendo. Abrirlo y esperar a que termine de iniciar |
-| `EADDRINUSE` en 3000, 4000 o 4001 | Quedó otra instancia corriendo. Cerrar la otra terminal de `npm run dev` (o el proceso `node`) y volver a arrancar |
-| El login falla con error de red o CORS | Abrir la app en `http://localhost:3000`, no en `127.0.0.1:3000` |
-| Los préstamos de la demo aparecen todos vencidos | Los datos se cargaron hace muchos días. Resetearlos: ver [Base de datos](#base-de-datos-mariadb) |
-
-Si el CORE está caído, los eventos de multa que la Biblioteca intenta enviarle
-solo se registran en el log y no se reintentan.
-
-## Otros comandos
+Cada vez que quieras usarlo, con Docker Desktop abierto, desde la raíz del proyecto:
 
 ```bash
-npm test                                  # tests de core y library (MariaDB se saltea sin MARIADB_TEST_URL)
-npm run typecheck                         # TypeScript en los cuatro componentes
-npm run build -w @uadenet/frontend        # build de producción del frontend
-npm run lint -w @uadenet/frontend
+docker compose up -d       # RabbitMQ y MariaDB (si ya estaban levantados, no hace nada)
+npm run dev                # frontend, CORE, Biblioteca y Backoffice en paralelo
 ```
 
-## Cuentas de la demo
+Arrancó bien si en la terminal aparecen estas líneas:
+
+- `[core] escuchando en 127.0.0.1:4000`
+- `[library] escuchando en 127.0.0.1:4001`
+- `[backoffice] Backoffice simulado en 127.0.0.1:4002`
+- `[library] consumidor RabbitMQ listo (cola library.backoffice)`
+- `Ready`, del frontend
+
+Después abrí **http://localhost:3000**. Tiene que ser `localhost` y no `127.0.0.1`, porque el CORE solo acepta pedidos desde ese origen.
+
+### Cuentas de la demo
 
 | Perfil | Mail | Contraseña |
 |---|---|---|
 | Estudiante | `ana.garcia@uade.edu.ar` | `uade1234` |
 | Bibliotecaria | `laura.fernandez@uade.edu.ar` | `uade1234` |
-| Estudiante sin saldo (`u-camila`) | `camila.ruiz@uade.edu.ar` | `uade1234` |
+| Estudiante sin saldo | `camila.ruiz@uade.edu.ar` | `uade1234` |
 
-Ana tiene saldo ($5000). Camila tiene saldo 0 (ver
-`core/README.md`): sirve para probar el rechazo `INSUFFICIENT_FUNDS` al pagar una
-multa. El login tiene atajos para las dos cuentas principales.
+La pantalla de login tiene atajos para las dos primeras.
 
-## Publicar mensajes del Backoffice
+### Detenerlo
 
-Con RabbitMQ levantado y la Biblioteca corriendo:
+Primero `Ctrl+C` en la terminal de `npm run dev`. Después `docker compose stop` para apagar RabbitMQ y MariaDB; los datos se conservan.
+
+## Tests
 
 ```bash
-npm run publish:rate -w @uadenet/backoffice -- 3000 2026-11-01
-npm run publish:location -w @uadenet/backoffice -- sede-monserrat "Biblioteca - PB" 120
-npm run publish:invalid -w @uadenet/backoffice      # termina en la DLQ
+npm test                   # tests de todos los componentes
 ```
 
-Detalle en `backoffice/README.md`.
-
-## Dónde mirar
-
-- **Swagger de la Biblioteca:** `http://127.0.0.1:4001/docs`.
-- **Eventos recibidos por el CORE** (p. ej. `library.penalty.applied.v1`):
-  `GET http://localhost:4000/internal/v1/events` con header `X-Service-Key`
-  (valor de `SERVICE_KEY` en `core/.env`).
-- **RabbitMQ:** `http://localhost:15672` (guest/guest): cola `library.backoffice` y DLQ `library.dlq`.
-- **Contratos y trazabilidad:** `docs/integracion.md`.
-
-## Base de datos (MariaDB)
-
-La Biblioteca usa MariaDB 11.4 (servicio `mariadb` de `docker-compose.yml`,
-conector oficial, sin ORM), implementada como un `Repositorio` más.
-
-- **Esquema:** se crea al arrancar la Biblioteca (`CREATE TABLE IF NOT EXISTS`).
-- **Seed:** se carga solo si la base está vacía, relativo a la fecha de arranque.
-- **Base de tests:** `biblioteca_test`, aparte porque los tests borran las tablas.
-  Los tests de MariaDB se saltean si falta `MARIADB_TEST_URL`.
-- **Resetear los datos de desarrollo:** borrar las tablas de `biblioteca`, o el
-  volumen (`docker compose down -v`), y reiniciar la Biblioteca para que recree
-  el esquema y el seed.
+Los tests contra MariaDB real se saltean si no está definida `MARIADB_TEST_URL`. Para correrlos, usá la base `biblioteca_test` que crea Docker:
 
 ```bash
 MARIADB_TEST_URL=mariadb://biblioteca:biblioteca-dev@127.0.0.1:3306/biblioteca_test npm test -w @uadenet/library
 ```
 
-En PowerShell:
-
-```powershell
-$env:MARIADB_TEST_URL="mariadb://biblioteca:biblioteca-dev@127.0.0.1:3306/biblioteca_test"; npm test -w @uadenet/library
-```
-
-`docker/mariadb-init.sql` crea `biblioteca_test`, pero solo cuando el volumen
-`mariadb-datos` es nuevo. Si el volumen ya existía, creala una vez a mano:
+## Modo producción
 
 ```bash
-docker compose exec mariadb mariadb -uroot -p<MARIADB_ROOT_PASSWORD> -e "CREATE DATABASE IF NOT EXISTS biblioteca_test; GRANT ALL ON biblioteca_test.* TO 'biblioteca'@'%';"
+npm run build              # compila library/ y core/ a dist/ y el frontend
+npm start                  # corre los cuatro procesos compilados
 ```
 
-La base es privada de la Biblioteca: ningún otro módulo la lee.
+- En la Biblioteca, con `NODE_ENV=production` **no** se carga la demo aunque `SEED_DEMO=true`. Las migraciones se aplican solas al arrancar (o con `npm run db:migrar -w @uadenet/library`).
+- Para servir el frontend bajo un subpath (como `/uade-net`), definir `NEXT_PUBLIC_BASE_PATH` antes del build.
+- Las portadas subidas se guardan en `PORTADAS_DIR` (por defecto `library/archivos/portadas`, fuera de git): incluir esa carpeta en el backup junto con la base.
 
-## Escalado y comunicación (ideas de la materia)
+## Conectar con el CORE y el Backoffice reales
 
-- **Componentes con dueño:** cada carpeta es un componente que un equipo podría
-  poseer y desplegar por separado (code ownership).
-- **Contratos, no código compartido:** los componentes no se importan entre sí;
-  se relacionan por `library/openapi.yaml` y `docs/integracion.md`.
-- **Acoplamiento débil:** el frontend solo habla con el CORE; el Gateway valida el
-  JWT y reenvía a la Biblioteca (que exige `X-Gateway-Key`). El Backoffice solo
-  conoce la cola, no a la Biblioteca.
-- **Síncrono vs asíncrono:** REST para lo que necesita respuesta ya (login,
-  débito de la multa, consulta de usuarios); AMQP para lo que puede esperar
-  (tarifas y ubicaciones del Backoffice), con ack explícito y DLQ para no perder
-  mensajes. Si RabbitMQ cae, la app sigue funcionando.
-- **Trazabilidad:** `X-Correlation-Id` viaja del Gateway a la Biblioteca y de ahí
-  al CORE, y aparece en los logs de ambos.
+Todo se configura en `library/.env` (los nombres están en `library/.env.example`); no hace falta tocar código.
 
-## Reglas de negocio
-
-Viven en `library/` (el frontend solo formatea).
-
-| Regla | Valor |
+| Variable | Para qué |
 |---|---|
-| Plazo de préstamo | 14 días corridos |
-| Próximo a vencer | faltan 3 días o menos |
-| Umbral de sanción | día 8 de atraso (un job la detecta al arrancar y cada hora) |
-| Monto de la multa | $2.500 ARS por defecto; cambia con `backoffice.rate.changed.v1` |
-| Renovación | +3 días, máximo 2, bloqueada si hay reservas |
-| Validación de ISBN | 10 a 13 dígitos |
-| Bloqueo por deuda | con una multa impaga no se pueden pedir préstamos |
-| Sedes | Monserrat (CABA), Belgrano, Pinamar |
+| `CORE_URL`, `CORE_CLIENT_ID`, `CORE_CLIENT_SECRET` | URL del CORE y credenciales del cliente de servicio `library-service` (las entrega el CORE) |
+| `JWT_JWKS_URL`, `JWT_ISSUER`, `JWT_AUDIENCE` | Validar el JWT del CORE con sus claves públicas (RS256) |
+| `GATEWAY_SIGNATURE_SECRET`, `GATEWAY_PATH_PREFIX` | Verificar la firma `X-Core-Signature` del Gateway |
+| `BACKOFFICE_SERVICE_URL` | URL del Backoffice (sedes, personas, tarifa de la multa) |
+| `WEBHOOK_SECRETS`, `WEBHOOK_CALLBACK_URL` | Recibir eventos por webhook. Las suscripciones se crean con `npm run suscribir:eventos -w @uadenet/library -- --crear` |
+| `RABBITMQ_URL`, `RABBITMQ_COLA`, `RABBITMQ_DECLARAR_TOPOLOGIA` | Alternativa al webhook: cola asignada por el CORE (con el bus real, `RABBITMQ_DECLARAR_TOPOLOGIA=false`) |
 
-## Identidad visual
+En el frontend, `NEXT_PUBLIC_CORE_URL` apunta al CORE (login, Gateway y billetera). `npm run probar:core -w @uadenet/library` verifica el token de servicio y los permisos contra el CORE configurado, sin escribir nada. El estado de la integración con los módulos reales está en [`docs/estado-integracion.md`](docs/estado-integracion.md).
 
-Azul institucional `#1A2B4B`, azul secundario `#2D5DA1`, verde `#127453`, rojo
-`#D32F2F`, neutro `#F8F9FA`. Tipografías Libre Caslon Text (títulos) y Hanken
-Grotesk (texto). Diseñado a 1280px; debajo de 1024px el menú pasa a drawer y
-debajo de 768px las tablas se apilan como tarjetas.
+**Nunca subir los `.env`**: están en `.gitignore`. Los `.env.example` solo traen valores de desarrollo.
+
+## Problemas comunes
+
+| Síntoma | Solución |
+|---|---|
+| `error during connect … dockerDesktopLinuxEngine` | Docker Desktop no está corriendo. Abrilo, esperá a que inicie y corré `docker compose up -d` |
+| La Biblioteca termina con `No se pudo conectar a MariaDB` | MariaDB está apagada. Corré `docker compose up -d` |
+| `RabbitMQ no disponible …; reintento en 5 s` en el log | RabbitMQ está apagado. Corré `docker compose up -d`; la Biblioteca se reconecta sola y mientras tanto funciona igual |
+| `EADDRINUSE` en 3000, 4000, 4001 o 4002 | Quedó otra instancia corriendo. Cerrá la otra terminal de `npm run dev` y volvé a arrancar |
+| El login falla con un error de red o de CORS | Abrí la app en `http://localhost:3000`, no en `127.0.0.1:3000` |
+| Los préstamos de la demo aparecen todos vencidos | Los datos se cargaron hace muchos días. Borrá el volumen con `docker compose down -v` y volvé a levantar todo para que se carguen de nuevo |
+
+Más información: los contratos con el CORE y el Backoffice están en `docs/integracion.md`; las reglas de negocio, la base de datos y otros comandos, en `docs/detalles-del-proyecto.md`.

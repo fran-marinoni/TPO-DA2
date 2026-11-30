@@ -1,0 +1,2614 @@
+# Swagger de integraciones de la Biblioteca: lo que expone a otros módulos, lo que consume del CORE y del Backoffice, y sus eventos. Se sirve en /docs/integraciones.
+openapi: 3.1.0
+info:
+  title: UADEnet Biblioteca · Integraciones
+  version: 2.0.0
+  description: |
+    Contratos del módulo **Biblioteca** con el resto de UADEnet. Complementa al Swagger interno (`/docs`).
+
+    | Sección | Qué hay |
+    |---|---|
+    | **Biblioteca · expuesto por el Gateway** | Lo que otros módulos (por ejemplo, el Portal del Estudiante) pueden pedir a la Biblioteca por el Gateway del CORE, con el JWT de la persona |
+    | **CORE · lo que llama la Biblioteca** | Token de servicio, débito de multas, conciliación y publicación de eventos |
+    | **Backoffice · lo que llama la Biblioteca** | Sedes, datos de personas y multa vigente |
+    | **Webhooks / eventos** | `library.penalty.applied.v1` (publica) y `backoffice.rate.changed.v1`, `backoffice.location.upserted.v1` (consume por el bus de eventos del CORE) |
+
+    ## Autenticación entre servicios
+    La Biblioteca pide un **token de servicio** al CORE (`POST /internal/v1/service-auth/token`) y lo usa para llamar al CORE y
+    al Backoffice (`Authorization: Bearer`, permisos `wallet:debit:any`, `events:publish`, `backoffice:read` y `backoffice:people:read`; este último lo pide la ficha de personas). Lo cachea hasta un
+    minuto antes de que venza y lo renueva solo si recibe un 401. Todas las llamadas llevan `X-Correlation-Id` y `X-Service-Name`.
+
+    ## Links para el Portal del Estudiante
+    | Pantalla | URL | Datos |
+    |---|---|---|
+    | Detalle de un préstamo | `https://asignia.app/uade-net/prestamos/{loanId}` | `GET /api/v1/library/loans/{loanId}` |
+    | Detalle de una sanción | `https://asignia.app/uade-net/sanciones/{penaltyId}` | `GET /api/v1/library/penalties/{penaltyId}` |
+    | Pagar una sanción | `https://asignia.app/uade-net/sanciones/{penaltyId}/pago` | `POST /api/v1/library/penalties/{penaltyId}/payments` |
+    | Comprobante del préstamo | `https://asignia.app/uade-net/comprobante/{loanId}` | `GET /api/v1/library/loans/{loanId}` |
+
+    Sin sesión, la Biblioteca pide login y vuelve a la pantalla (`/login?next=...`).
+
+    ## Estado (entrega 2)
+    El CORE y el Backoffice están **simulados** en el repo (`core/`, `backoffice/`) con estos mismos contratos. Contra el CORE real
+    (Railway) ya se probaron el token de servicio y los permisos. Pasar a los reales es configurar `CORE_URL`,
+    `BACKOFFICE_SERVICE_URL` y las credenciales.
+  contact:
+    name: Grupo 3 · Desarrollo de Aplicaciones II (UADE)
+  license:
+    name: Uso académico — UADE DEA II 2026
+servers:
+- url: http://localhost:4000
+  description: Gateway del CORE (local)
+- url: https://asignia.app/uade-net/core
+  description: Gateway del CORE (demo)
+tags:
+- name: Biblioteca · expuesto por el Gateway
+  description: Rutas de la Biblioteca que pueden usar otros módulos (Portal del Estudiante) por el Gateway del CORE.
+- name: CORE · lo que llama la Biblioteca
+  description: 'Contrato del CORE (G10) que consume la Biblioteca. Servidor: el CORE.'
+- name: Backoffice · lo que llama la Biblioteca
+  description: 'Lecturas internas del Backoffice (G8, openapi-internas.yaml). Servidor: el Backoffice.'
+- name: Eventos que publica la Biblioteca
+  description: Mensajes asíncronos que produce la Biblioteca.
+- name: Eventos que consume la Biblioteca
+  description: Mensajes del Backoffice, entregados por el bus de eventos del CORE.
+paths:
+  /api/v1/library/loans/{loanId}:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Detalle de un préstamo
+      responses:
+        '200':
+          description: Préstamo
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanView'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_obtenerPrestamo
+      x-roles: Estudiante y bibliotecario (propios)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propios)
+
+        Detalle del préstamo con libro, estudiante, estado calculado, sanción y multa prevista. Destino de los links del Portal del Estudiante.
+      security:
+      - jwtPersona: []
+    parameters:
+    - name: loanId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/penalties/{penaltyId}:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Detalle de una sanción
+      responses:
+        '200':
+          description: Sanción
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PenaltyView'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties/{id}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_obtenerSancion
+      x-roles: Estudiante y bibliotecario (propias)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propias)
+
+        Detalle de la sanción con libro y estudiante.
+      security:
+      - jwtPersona: []
+    parameters:
+    - name: penaltyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/loans:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Préstamos (el estudiante ve solo los propios), del más reciente al más viejo
+      parameters:
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/siteIdQuery'
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - active
+          - overdue
+          - returned
+          - all
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Página de préstamos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoanPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/loans
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_listarPrestamos
+      x-roles: Estudiante y bibliotecario (el estudiante ve solo los propios)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (el estudiante ve solo los propios)
+
+        Préstamos del más reciente al más viejo. `q` busca por código, ISBN, título, ejemplar, código de retiro y por nombre, DNI o legajo (estos últimos vía Backoffice).
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/penalties:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Sanciones (el estudiante ve solo las propias), de la más nueva a la más vieja
+      parameters:
+      - $ref: '#/components/parameters/q'
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - paid
+          - pending
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Página de sanciones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PenaltyPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_listarSanciones
+      x-roles: Estudiante y bibliotecario (propias)
+      description: |-
+        **Rol:** Estudiante y bibliotecario (propias)
+
+        Sanciones de la más nueva a la más vieja.
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/rates/late-fee:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Tarifa de la multa que rige hoy (la de la sede si tiene una propia; si no, la global)
+      parameters:
+      - $ref: '#/components/parameters/siteIdQuery'
+      responses:
+        '200':
+          description: Tarifa vigente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LateFee'
+              example:
+                baseAmount: '5000.00'
+                dailyAmount: '500.00'
+                graceDays: 7
+                currency: ARS
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/rates/late-fee
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_obtenerTarifaMulta
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Tarifa de la multa que rige hoy: la de la sede si el Backoffice cargó una propia; si no, la global. Multa = base + diaria × (días de atraso − 7).
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/sites:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Sedes (vienen del Backoffice)
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Sedes que vienen del Backoffice (`GET /internal/v1/sites`), copiadas localmente y refrescadas cada 10 minutos. Sin `all`, solo las activas.
+
+        Sedes activas del Backoffice, para elegir dónde prestar o cargar stock. Con all=true incluye las dadas de baja.
+      parameters:
+      - name: all
+        in: query
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Sedes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BibliotecaSite'
+              example:
+              - id: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                code: MON
+                name: Monserrat
+                city: CABA
+                address: Lima 717
+                active: true
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/sites
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_listarSedes
+      x-roles: Estudiante y bibliotecario
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/books:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Catálogo con stock por sede
+      parameters:
+      - $ref: '#/components/parameters/q'
+      - $ref: '#/components/parameters/siteIdQuery'
+      - name: category
+        in: query
+        schema:
+          type: string
+      - name: inStock
+        in: query
+        description: Solo con ejemplares disponibles (en siteId si se indica)
+        schema:
+          type: boolean
+      - name: includeInactive
+        in: query
+        schema:
+          type: boolean
+      - name: withCopiesAt
+        in: query
+        description: Solo títulos con algún ejemplar en esa sede
+        schema:
+          $ref: '#/components/schemas/SiteId'
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - recent
+          - title
+          - availability
+      - $ref: '#/components/parameters/limit'
+      - $ref: '#/components/parameters/cursor'
+      responses:
+        '200':
+          description: Página de títulos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookPage'
+        '400':
+          description: VALIDATION_ERROR — La sede no existe o está dada de baja en el Backoffice.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                VALIDATION_ERROR:
+                  summary: VALIDATION_ERROR
+                  value:
+                    type: https://uadenet.local/errors/validation-error
+                    title: Bad Request
+                    status: 400
+                    code: VALIDATION_ERROR
+                    detail: La sede no existe o está dada de baja en el Backoffice.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_listarLibros
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Catálogo paginado con disponibles por sede. El estudiante solo ve títulos activos; el bibliotecario puede incluir los dados de baja con `includeInactive=true`.
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/books/{isbn}:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    get:
+      summary: Detalle de un título
+      responses:
+        '200':
+          description: Título
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookWithStock'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/books/{isbn}
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_obtenerLibro
+      x-roles: Estudiante y bibliotecario
+      description: |-
+        **Rol:** Estudiante y bibliotecario
+
+        Ficha del título con su stock por sede.
+      security:
+      - jwtPersona: []
+    parameters:
+    - $ref: '#/components/parameters/isbn'
+    - $ref: '#/components/parameters/correlationId'
+  /api/v1/library/penalties/{penaltyId}/payments:
+    servers:
+    - url: http://localhost:4000
+      description: Gateway del CORE (local)
+    - url: https://asignia.app/uade-net/core
+      description: Gateway del CORE (demo)
+    parameters:
+    - name: penaltyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      summary: Pagar la multa con el saldo institucional
+      responses:
+        '201':
+          description: Comprobante
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentReceipt'
+              example:
+                operationId: 3add515a-b1e3-476f-8813-e8f173c7af12
+                penaltyId: 00000000-0000-4000-9000-000000000031
+                penaltyCode: SAN-00031
+                amount: '5500.00'
+                currency: ARS
+                method: institutionalBalance
+                paidAt: '2026-11-09'
+        '401':
+          description: GATEWAY_REQUIRED · UNAUTHENTICATED — Las solicitudes deben pasar por el Gateway.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                GATEWAY_REQUIRED:
+                  summary: GATEWAY_REQUIRED
+                  value:
+                    type: https://uadenet.local/errors/gateway-required
+                    title: Unauthorized
+                    status: 401
+                    code: GATEWAY_REQUIRED
+                    detail: Las solicitudes deben pasar por el Gateway.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                UNAUTHENTICATED:
+                  summary: UNAUTHENTICATED
+                  value:
+                    type: https://uadenet.local/errors/unauthenticated
+                    title: Unauthorized
+                    status: 401
+                    code: UNAUTHENTICATED
+                    detail: Iniciá sesión para continuar.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '403':
+          description: FORBIDDEN — No tenés permisos para realizar esta acción.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                FORBIDDEN:
+                  summary: FORBIDDEN
+                  value:
+                    type: https://uadenet.local/errors/forbidden
+                    title: Forbidden
+                    status: 403
+                    code: FORBIDDEN
+                    detail: No tenés permisos para realizar esta acción.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '404':
+          description: NOT_FOUND — No encontramos ese préstamo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                NOT_FOUND:
+                  summary: NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/not-found
+                    title: Not Found
+                    status: 404
+                    code: NOT_FOUND
+                    detail: No encontramos ese préstamo.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '409':
+          description: ALREADY_PAID · WALLET_NOT_FOUND — Esta multa ya fue abonada.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                ALREADY_PAID:
+                  summary: ALREADY_PAID
+                  value:
+                    type: https://uadenet.local/errors/already-paid
+                    title: Conflict
+                    status: 409
+                    code: ALREADY_PAID
+                    detail: Esta multa ya fue abonada.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+                WALLET_NOT_FOUND:
+                  summary: WALLET_NOT_FOUND
+                  value:
+                    type: https://uadenet.local/errors/wallet-not-found
+                    title: Conflict
+                    status: 409
+                    code: WALLET_NOT_FOUND
+                    detail: Tu cuenta UADEnet todavía no tiene billetera. Consultá en Soporte UADEnet.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '422':
+          description: INSUFFICIENT_FUNDS — No tenés saldo suficiente en tu cuenta UADEnet para pagar esta multa.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INSUFFICIENT_FUNDS:
+                  summary: INSUFFICIENT_FUNDS
+                  value:
+                    type: https://uadenet.local/errors/insufficient-funds
+                    title: Unprocessable Entity
+                    status: 422
+                    code: INSUFFICIENT_FUNDS
+                    detail: No tenés saldo suficiente en tu cuenta UADEnet para pagar esta multa.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '500':
+          description: INTERNAL_ERROR — Ocurrió un error inesperado. Intentá de nuevo.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                INTERNAL_ERROR:
+                  summary: INTERNAL_ERROR
+                  value:
+                    type: https://uadenet.local/errors/internal-error
+                    title: Internal Server Error
+                    status: 500
+                    code: INTERNAL_ERROR
+                    detail: Ocurrió un error inesperado. Intentá de nuevo.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+        '503':
+          description: CORE_UNAVAILABLE — No pudimos procesar el pago en este momento. Intentá de nuevo en unos minutos.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                CORE_UNAVAILABLE:
+                  summary: CORE_UNAVAILABLE
+                  value:
+                    type: https://uadenet.local/errors/core-unavailable
+                    title: Service Unavailable
+                    status: 503
+                    code: CORE_UNAVAILABLE
+                    detail: No pudimos procesar el pago en este momento. Intentá de nuevo en unos minutos.
+                    instance: /api/v1/library/penalties/{id}/payments
+                    correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+      tags:
+      - Biblioteca · expuesto por el Gateway
+      operationId: gw_pagarSancion
+      x-roles: Estudiante
+      description: |-
+        **Rol:** Estudiante
+
+        Paga la multa con el saldo institucional: la Biblioteca pide el débito al CORE con `Idempotency-Key` = id de la sanción (reintentar nunca cobra dos veces).
+      security:
+      - jwtPersona: []
+  /internal/v1/service-auth/token:
+    servers:
+    - url: http://127.0.0.1:4000
+      description: CORE simulado (local)
+    - url: https://core-api-production-e458.up.railway.app
+      description: CORE real (Railway)
+    post:
+      tags:
+      - CORE · lo que llama la Biblioteca
+      operationId: core_tokenServicio
+      security: []
+      summary: Pedir el token de servicio de library-service
+      description: |-
+        **Cuándo:** antes de la primera llamada al CORE o al Backoffice; se cachea hasta 1 minuto antes de vencer.
+
+        **Si falla:** 401 `AUTH_INVALID_CLIENT` = credenciales mal configuradas (`CORE_CLIENT_ID` / `CORE_CLIENT_SECRET`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceTokenRequest'
+            example:
+              clientId: library-service
+              clientSecret: '********'
+      responses:
+        '200':
+          description: Token de servicio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceTokenResponse'
+              example:
+                accessToken: eyJhbGciOi...
+                expiresIn: 900
+                tokenType: Bearer
+        '401':
+          description: AUTH_INVALID_CLIENT
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/wallets/{userId}/debits:
+    servers:
+    - url: http://127.0.0.1:4000
+      description: CORE simulado (local)
+    - url: https://core-api-production-e458.up.railway.app
+      description: CORE real (Railway)
+    parameters:
+    - name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+    - name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: '= id de la sanción: un reintento con la misma clave devuelve el mismo movimiento.'
+    - $ref: '#/components/parameters/correlationId'
+    post:
+      tags:
+      - CORE · lo que llama la Biblioteca
+      operationId: core_debitarMulta
+      security:
+      - tokenServicio: []
+      summary: Debitar una multa del saldo institucional
+      description: |-
+        Permiso `wallet:debit:any`.
+
+        **Cuándo:** al crear la sanción (débito automático), en el job de cada hora para las pendientes y desde `POST /penalties/{id}/payments`.
+
+        **Cómo se maneja la respuesta:**
+        - `201` → la sanción pasa a cobrada y se guarda el `transactionId`.
+        - `422 WALLET_INSUFFICIENT_FUNDS` → queda pendiente (el CORE no deja saldo negativo).
+        - `409 DUPLICATE_REFERENCE` → ese hecho ya se cobró: se adopta el `transactionId` existente.
+        - `404 WALLET_NOT_FOUND` → el usuario no tiene billetera.
+        - timeout o 5xx → se consulta `by-reference` antes de dar el cobro por fallido.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DebitRequest'
+            example:
+              amount: '5500.00'
+              currency: ARS
+              concept: LIBRARY_FINE
+              sourceModule: library
+              externalReference: penalty/00000000-0000-4000-9000-000000000032
+              description: Multa de biblioteca SAN-00032
+              metadata:
+                penaltyId: 00000000-0000-4000-9000-000000000032
+                loanId: 3b6f1c2e-8a4d-4f1b-9c2e-5d7a8b9c0d1e
+      responses:
+        '201':
+          description: Débito registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransaction'
+              example:
+                transactionId: 3add515a-b1e3-476f-8813-e8f173c7af12
+                type: DEBIT
+                status: POSTED
+                concept: LIBRARY_FINE
+                amount: '5500.00'
+                currency: ARS
+                balanceAfter: '0.00'
+                externalReference: penalty/00000000-0000-4000-9000-000000000032
+                createdAt: '2026-11-10T12:00:00Z'
+        '404':
+          description: WALLET_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: DUPLICATE_REFERENCE (trae el transactionId existente)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: WALLET_INSUFFICIENT_FUNDS
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/wallet-transactions/by-reference:
+    servers:
+    - url: http://127.0.0.1:4000
+      description: CORE simulado (local)
+    - url: https://core-api-production-e458.up.railway.app
+      description: CORE real (Railway)
+    get:
+      tags:
+      - CORE · lo que llama la Biblioteca
+      operationId: core_porReferencia
+      security:
+      - tokenServicio: []
+      summary: Buscar un débito por su referencia (conciliación)
+      description: '**Cuándo:** solo después de un timeout o un 5xx del débito, para saber si el cobro entró.'
+      parameters:
+      - name: sourceModule
+        in: query
+        required: true
+        schema:
+          type: string
+          const: library
+      - name: externalReference
+        in: query
+        required: true
+        schema:
+          type: string
+          examples:
+          - penalty/00000000-0000-4000-9000-000000000032
+      responses:
+        '200':
+          description: El movimiento existe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransaction'
+        '404':
+          description: No hay movimiento con esa referencia
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/events:
+    servers:
+    - url: http://127.0.0.1:4000
+      description: CORE simulado (local)
+    - url: https://core-api-production-e458.up.railway.app
+      description: CORE real (Railway)
+    parameters:
+    - name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: = eventId (reintentar es seguro).
+    - $ref: '#/components/parameters/correlationId'
+    post:
+      tags:
+      - CORE · lo que llama la Biblioteca
+      operationId: core_publicarEvento
+      security:
+      - tokenServicio: []
+      summary: Publicar library.penalty.applied.v1
+      description: |-
+        Permiso `events:publish`. El CORE lo reparte por RabbitMQ y notifica al estudiante (no hace falta llamar a notificaciones).
+
+        **Cuándo:** desde la outbox de la Biblioteca, cada 1 minuto. El evento se guarda en la misma transacción que la sanción, así nunca se pierde.
+
+        **Si falla:** 5xx o caída → reintento con espera creciente; 4xx → el evento queda aparcado para revisión.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PenaltyAppliedEvent'
+            example:
+              specVersion: '1.0'
+              eventId: 9c0e4f6a-2b1d-4e3f-8a7b-6c5d4e3f2a1b
+              eventType: library.penalty.applied.v1
+              source: library
+              occurredAt: '2026-11-10T12:00:00.000Z'
+              subject: user/u-ana
+              correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+              causationId: null
+              actor:
+                type: service
+                id: library-service
+              data:
+                userId: u-ana
+                loanId: 3b6f1c2e-8a4d-4f1b-9c2e-5d7a8b9c0d1e
+                daysLate: 8
+                amount: '5500.00'
+                currency: ARS
+      responses:
+        '202':
+          description: Evento aceptado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+              example:
+                eventId: 9c0e4f6a-2b1d-4e3f-8a7b-6c5d4e3f2a1b
+                status: ACCEPTED
+        '400':
+          description: EVENT_SCHEMA_INVALID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Mismo eventId con otro contenido
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/sites:
+    servers:
+    - url: http://127.0.0.1:4002
+      description: Backoffice simulado (local)
+    - url: https://backend-production-e464.up.railway.app
+      description: Backoffice real (Railway)
+    get:
+      tags:
+      - Backoffice · lo que llama la Biblioteca
+      operationId: bo_sedes
+      security:
+      - tokenServicio: []
+      summary: Sedes (para cargar stock y prestar)
+      description: |-
+        Permiso `backoffice:read`. Se llama **directo** al Backoffice (no por el Gateway) con el token de servicio que emite el CORE. Límite: 120 pedidos por minuto por módulo.
+
+        **Cuándo:** al arrancar y cada 10 minutos (las sedes no tienen evento). Se recorren todas las páginas.
+
+        **Uso:** las `ACTIVE` se ofrecen para cargar ejemplares y prestar; las `INACTIVE` se conservan para mostrar el historial. Copia local en la tabla `sedes`.
+
+        **Si falla:** se sigue con la copia guardada.
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Página de sedes
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BackofficeSite'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+              example:
+                items:
+                - siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                  code: MON
+                  name: Monserrat
+                  address: Lima 717
+                  city: CABA
+                  province: null
+                  country: AR
+                  timezone: America/Argentina/Buenos_Aires
+                  status: ACTIVE
+                  locationCount: 1
+                  updatedAt: '2026-11-01T12:00:00Z'
+                nextCursor: null
+        '401':
+          description: UNAUTHORIZED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: FORBIDDEN (falta backoffice:read)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/users/{userId}:
+    servers:
+    - url: http://127.0.0.1:4002
+      description: Backoffice simulado (local)
+    - url: https://backend-production-e464.up.railway.app
+      description: Backoffice real (Railway)
+    parameters:
+    - name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+    get:
+      tags:
+      - Backoffice · lo que llama la Biblioteca
+      operationId: bo_persona
+      security:
+      - tokenServicio: []
+      summary: Datos de una persona (nombre, DNI, legajo, sede)
+      description: |-
+        Permiso **`backoffice:people:read`** (la ficha tiene datos personales; card #78). Se llama **directo** al Backoffice (no por el Gateway) con el token de servicio que emite el CORE. Límite: 120 pedidos por minuto por módulo.
+
+        **Cuándo:** al mostrar préstamos o sanciones y al buscar por nombre, DNI o legajo (entre quienes tienen préstamos). Caché de 5 minutos.
+
+        **Si falla:** 404 → persona desconocida; 5xx → los listados muestran «Estudiante no disponible».
+      responses:
+        '200':
+          description: Persona
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackofficeUser'
+              example:
+                userId: u-ana
+                email: ana.garcia@uade.edu.ar
+                firstName: Ana
+                lastName: García
+                documentId: 41.222.333
+                fileNumber: '000123'
+                roles:
+                - STUDENT
+                status: ACTIVE
+                siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+                careers: []
+        '404':
+          description: USER_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/rates/library-late-fee:
+    servers:
+    - url: http://127.0.0.1:4002
+      description: Backoffice simulado (local)
+    - url: https://backend-production-e464.up.railway.app
+      description: Backoffice real (Railway)
+    get:
+      tags:
+      - Backoffice · lo que llama la Biblioteca
+      operationId: bo_multaVigente
+      security:
+      - tokenServicio: []
+      summary: Multa vigente (base + diaria)
+      description: |-
+        Permiso `backoffice:read`. Se llama **directo** al Backoffice (no por el Gateway) con el token de servicio que emite el CORE. Límite: 120 pedidos por minuto por módulo.
+
+        **Cuándo:** al arrancar y cada 10 minutos, global y por cada sede activa. Complementa al evento `backoffice.rate.changed.v1` por si se perdió un mensaje.
+
+        **Uso:** multa = base + diaria × (días de atraso − 7). Sin tarifa propia de la sede, el Backoffice devuelve la global (`siteId: null`).
+      parameters:
+      - name: siteId
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: at
+        in: query
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: Multa vigente
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - base
+                - daily
+                properties:
+                  base:
+                    $ref: '#/components/schemas/BackofficeRate'
+                  daily:
+                    $ref: '#/components/schemas/BackofficeRate'
+              example:
+                base:
+                  rateId: r-1
+                  rateType: LIBRARY_LATE_FEE
+                  component: BASE
+                  siteId: null
+                  amount: '5000.00'
+                  currency: ARS
+                  effectiveFrom: '2026-11-01T03:00:00Z'
+                  effectiveTo: null
+                  status: VIGENTE
+                daily:
+                  rateId: r-2
+                  rateType: LIBRARY_LATE_FEE
+                  component: DAILY
+                  siteId: null
+                  amount: '500.00'
+                  currency: ARS
+                  effectiveFrom: '2026-11-01T03:00:00Z'
+                  effectiveTo: null
+                  status: VIGENTE
+        '404':
+          description: Sin tarifa vigente (se sigue con la guardada)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /internal/v1/eventos:
+    servers:
+    - url: https://asignia.app/uade-net/biblioteca-api
+      description: Backend de la Biblioteca (publicado)
+    - url: http://127.0.0.1:4001
+      description: Biblioteca local
+    get:
+      tags:
+      - Eventos que consume la Biblioteca
+      operationId: bib_verificarSuscripcion
+      security: []
+      summary: Verificación de la suscripción webhook (la llama el CORE)
+      description: El CORE verifica la intención antes de activar la suscripción. La Biblioteca devuelve el `challenge` tal cual.
+      parameters:
+      - name: topic
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - backoffice.rate.changed.v1
+          - backoffice.location.upserted.v1
+      - name: challenge
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: El challenge
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: abc123
+        '404':
+          description: No hay suscripción para ese tipo
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      tags:
+      - Eventos que consume la Biblioteca
+      operationId: bib_recibirEvento
+      security: []
+      summary: Recepción de eventos por webhook (la llama el CORE)
+      description: |-
+        Entrega por webhook del contrato del CORE (§10.4).
+
+        - **Firma:** `X-UADEnet-Signature: sha256=<hmac hex>` sobre los bytes crudos del cuerpo, con el secreto de la suscripción; se compara en tiempo constante.
+        - **Deduplicación:** por `eventId`, en la tabla inbox, en la misma transacción que el efecto.
+        - **Respuestas:** `200` confirma (aplicado, ignorado o duplicado); `400` = evento inválido, no se reintenta; `401` = firma inválida; `500` = error transitorio, el CORE reintenta; `503` = webhook no configurado.
+
+        Las suscripciones se crean con `npm run suscribir:eventos -w @uadenet/library -- --crear`.
+      parameters:
+      - name: X-UADEnet-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+          examples:
+          - sha256=3f1c...
+      - name: X-UADEnet-Event-Id
+        in: header
+        required: false
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/EventEnvelope'
+              - type: object
+                properties:
+                  data:
+                    anyOf:
+                    - $ref: '#/components/schemas/RateChangedEvent'
+                    - $ref: '#/components/schemas/LocationUpsertedEvent'
+            example:
+              specVersion: '1.0'
+              eventId: 5b2f1c3d-8e4a-4f6b-9c1d-2e3f4a5b6c7d
+              eventType: backoffice.rate.changed.v1
+              source: backoffice
+              occurredAt: '2026-11-18T12:00:00Z'
+              subject: rate/LIBRARY_LATE_FEE
+              correlationId: 7c1e2b9a-5f3d-4c1e-9a2b-3d4e5f6a7b8c
+              causationId: null
+              actor:
+                type: service
+                id: backoffice-service
+              data:
+                rateType: LIBRARY_LATE_FEE
+                amount: '5000.00'
+                baseAmount: '5000.00'
+                dailyAmount: '500.00'
+                currency: ARS
+                effectiveFrom: '2026-11-01T03:00:00Z'
+      responses:
+        '200':
+          description: Confirmado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eventId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum:
+                    - aplicado
+                    - ignorado
+                    - duplicado
+              example:
+                eventId: 5b2f1c3d-8e4a-4f6b-9c1d-2e3f4a5b6c7d
+                status: aplicado
+        '400':
+          description: EVENT_SCHEMA_INVALID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: INVALID_SIGNATURE
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR (el CORE reintenta)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: WEBHOOK_NOT_CONFIGURED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+webhooks:
+  library.penalty.applied.v1:
+    post:
+      tags:
+      - Eventos que publica la Biblioteca
+      operationId: evento_penaltyApplied
+      security: []
+      summary: Se aplicó una multa por devolución tardía
+      description: |-
+        **Productor:** Biblioteca (por `POST /internal/v1/events` del CORE, desde la outbox).
+
+        **Consumidores:** CORE Notificaciones (avisa al estudiante con link a `https://asignia.app/uade-net/prestamos/{loanId}`) y Analítica.
+
+        **Cuándo:** al crear una sanción (job de atrasos o devolución con 8+ días de atraso).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PenaltyAppliedEvent'
+      responses:
+        '202':
+          description: Aceptado por el CORE
+  backoffice.rate.changed.v1:
+    post:
+      tags:
+      - Eventos que consume la Biblioteca
+      operationId: evento_rateChanged
+      security: []
+      summary: El Backoffice cambió una tarifa
+      description: |-
+        **Canal:** el Backoffice publica por el bus del CORE (`POST /internal/v1/events`); el CORE se lo entrega a la Biblioteca por **webhook** (`POST /internal/v1/eventos` de la Biblioteca, ver esa ruta; **suscripciones activas desde el 18/11**) o por una cola que arme para el módulo (`RABBITMQ_COLA`, sin declarar topología). La Biblioteca no declara colas ni bindings. Mientras tanto, la multa también se lee cada 10 minutos de `GET /internal/v1/rates/library-late-fee`. *En el entorno local, el simulador usa RabbitMQ (exchange `backoffice.events`, cola `library.backoffice`, DLQ `library.dlq`).*
+
+        **Qué hace la Biblioteca:** si `rateType = LIBRARY_LATE_FEE`, guarda la tarifa (global o de la sede), que rige desde el día de `effectiveFrom` en Buenos Aires; otro `rateType` se confirma e ignora. JSON inválido, monto no numérico, moneda distinta de ARS, `siteId` que no es UUID o `effectiveFrom` sin zona → DLQ.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RateChangedEvent'
+            example:
+              rateType: LIBRARY_LATE_FEE
+              amount: '5000.00'
+              baseAmount: '5000.00'
+              dailyAmount: '500.00'
+              currency: ARS
+              effectiveFrom: '2026-11-01T03:00:00Z'
+      responses:
+        '200':
+          description: ack (aplicado o ignorado) · nack sin reencolar → DLQ si es inválido
+  backoffice.location.upserted.v1:
+    post:
+      tags:
+      - Eventos que consume la Biblioteca
+      operationId: evento_locationUpserted
+      security: []
+      summary: Alta o cambio de una ubicación de una sede
+      description: '**Canal:** el mismo que `backoffice.rate.changed.v1` (bus del CORE). **Qué hace la Biblioteca:** upsert de la ubicación
+        por `locationId`. Inválido → DLQ.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationUpsertedEvent'
+            example:
+              locationId: loc-1a2b3c4d
+              siteId: 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+              name: Biblioteca - PB
+              capacity: 120
+              status: ACTIVE
+      responses:
+        '200':
+          description: ack
+components:
+  securitySchemes:
+    jwtPersona:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de la persona (login del CORE). Para las rutas expuestas por el Gateway.
+    tokenServicio:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token de servicio de `library-service` (POST /internal/v1/service-auth/token del CORE).
+  parameters:
+    isbn:
+      name: isbn
+      in: path
+      required: true
+      description: ISBN-10 o ISBN-13 (con o sin guiones)
+      schema:
+        type: string
+    siteIdQuery:
+      name: siteId
+      in: query
+      schema:
+        $ref: '#/components/schemas/SiteId'
+    q:
+      name: q
+      in: query
+      schema:
+        type: string
+        maxLength: 100
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    cursor:
+      name: cursor
+      in: query
+      description: Valor de `nextCursor` de la página anterior
+      schema:
+        type: string
+    correlationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Id para seguir el pedido en los logs. Si no viene, lo genera el Gateway; la Biblioteca lo propaga al CORE y al Backoffice.
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      properties:
+        type:
+          type: string
+          examples:
+          - https://uadenet.local/errors/not-found
+        title:
+          type: string
+          examples:
+          - Not Found
+        status:
+          type: integer
+          examples:
+          - 404
+        code:
+          type: string
+          examples:
+          - NOT_FOUND
+        detail:
+          type: string
+          examples:
+          - No encontramos ese préstamo.
+        instance:
+          type: string
+        correlationId:
+          type: string
+    Date:
+      type: string
+      format: date
+      examples:
+      - '2026-08-26'
+    Money:
+      type: string
+      pattern: ^\d+\.\d{2}$
+      examples:
+      - '2500.00'
+    SiteId:
+      type: string
+      format: uuid
+      description: siteId del Backoffice (GET /internal/v1/sites). Las sedes no se fijan en la Biblioteca.
+      examples:
+      - 8f1d2c3a-1b4e-4c5d-9a6f-7e8d9c0b1a01
+    Category:
+      type: string
+      enum:
+      - Programación
+      - Arquitectura
+      - Bases de datos
+      - Sistemas
+      - UX
+      - Redes
+      - Algoritmos
+    Book:
+      type: object
+      required:
+      - isbn
+      - title
+      - author
+      - publisher
+      - year
+      - category
+      - description
+      - active
+      - coverUrl
+      properties:
+        isbn:
+          type: string
+        title:
+          type: string
+        author:
+          type: string
+        publisher:
+          type: string
+        year:
+          type: integer
+        category:
+          $ref: '#/components/schemas/Category'
+        description:
+          type: string
+        active:
+          type: boolean
+        coverUrl:
+          type:
+          - string
+          - 'null'
+          description: URL externa (https://...) o /covers/{archivo} relativo a esta API; null si el título no tiene
+    BookWithStock:
+      allOf:
+      - $ref: '#/components/schemas/Book'
+      - type: object
+        required:
+        - stock
+        properties:
+          stock:
+            type: object
+            required:
+            - total
+            - available
+            - loaned
+            - bySite
+            properties:
+              total:
+                type: integer
+              available:
+                type: integer
+              loaned:
+                type: integer
+              bySite:
+                type: object
+                description: Ejemplares disponibles por sede
+                additionalProperties:
+                  type: integer
+    Reader:
+      type: object
+      required:
+      - id
+      - name
+      - email
+      - studentId
+      - nationalId
+      - role
+      - defaultSiteId
+      - initials
+      - label
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        studentId:
+          type: string
+        nationalId:
+          type: string
+        role:
+          type: string
+          enum:
+          - student
+          - librarian
+        defaultSiteId:
+          $ref: '#/components/schemas/SiteId'
+        initials:
+          type: string
+        label:
+          type: string
+    BibliotecaSite:
+      type: object
+      description: Sede tal como la expone la Biblioteca (copia de la del Backoffice).
+      required:
+      - id
+      - code
+      - name
+      - city
+      - address
+      - active
+      properties:
+        id:
+          $ref: '#/components/schemas/SiteId'
+        code:
+          type: string
+          examples:
+          - MON
+        name:
+          type: string
+        city:
+          type: string
+        address:
+          type:
+          - string
+          - 'null'
+        active:
+          type: boolean
+          description: false = dada de baja en el Backoffice (solo con ?all=true)
+    Loan:
+      type: object
+      required:
+      - id
+      - code
+      - isbn
+      - copyCode
+      - userId
+      - siteId
+      - loanedAt
+      - dueAt
+      - returnedAt
+      - renewals
+      - pickupCode
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          examples:
+          - PRE-1003
+        isbn:
+          type: string
+        copyCode:
+          type: string
+        userId:
+          type: string
+        siteId:
+          $ref: '#/components/schemas/SiteId'
+        loanedAt:
+          $ref: '#/components/schemas/Date'
+        dueAt:
+          $ref: '#/components/schemas/Date'
+        returnedAt:
+          type:
+          - string
+          - 'null'
+          format: date
+          examples:
+          - '2026-08-26'
+        renewals:
+          type: integer
+        pickupCode:
+          type: string
+    LoanView:
+      allOf:
+      - $ref: '#/components/schemas/Loan'
+      - type: object
+        required:
+        - status
+        - daysLeft
+        - daysLate
+        - book
+        - student
+        - penalty
+        - renewal
+        - penaltyPreview
+        properties:
+          status:
+            type: string
+            enum:
+            - active
+            - dueSoon
+            - overdue
+            - penalized
+            - returned
+          daysLeft:
+            type: integer
+          daysLate:
+            type: integer
+          book:
+            $ref: '#/components/schemas/Book'
+          student:
+            $ref: '#/components/schemas/Reader'
+          penalty:
+            allOf:
+            - $ref: '#/components/schemas/Penalty'
+            type:
+            - object
+            - 'null'
+          renewal:
+            type: object
+            required:
+            - allowed
+            - reason
+            properties:
+              allowed:
+                type: boolean
+              reason:
+                type:
+                - string
+                - 'null'
+                description: Por qué no se puede renovar (para mostrar)
+          penaltyPreview:
+            type:
+            - object
+            - 'null'
+            description: Multa que se generaría si se devuelve hoy (préstamo abierto, sin sanción y con 8 o más días de atraso)
+            required:
+            - amount
+            - currency
+            properties:
+              amount:
+                $ref: '#/components/schemas/Money'
+              currency:
+                type: string
+                enum:
+                - ARS
+    Penalty:
+      type: object
+      required:
+      - id
+      - code
+      - loanId
+      - loanCode
+      - userId
+      - isbn
+      - amount
+      - currency
+      - daysLate
+      - originalDueAt
+      - detectedAt
+      - paidAt
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Identificador (rutas y externalReference del cobro)
+        code:
+          type: string
+          examples:
+          - SAN-00031
+        loanId:
+          type: string
+          format: uuid
+        loanCode:
+          type: string
+          examples:
+          - PRE-1001
+        userId:
+          type: string
+        isbn:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+          enum:
+          - ARS
+        daysLate:
+          type: integer
+        originalDueAt:
+          $ref: '#/components/schemas/Date'
+        detectedAt:
+          $ref: '#/components/schemas/Date'
+        paidAt:
+          type:
+          - string
+          - 'null'
+          format: date
+          examples:
+          - '2026-08-26'
+        status:
+          type: string
+          enum:
+          - pending
+          - paid
+    PenaltyView:
+      allOf:
+      - $ref: '#/components/schemas/Penalty'
+      - type: object
+        required:
+        - book
+        - student
+        properties:
+          book:
+            $ref: '#/components/schemas/Book'
+          student:
+            $ref: '#/components/schemas/Reader'
+    PaymentReceipt:
+      type: object
+      required:
+      - operationId
+      - penaltyId
+      - penaltyCode
+      - amount
+      - currency
+      - method
+      - paidAt
+      properties:
+        operationId:
+          type: string
+        penaltyId:
+          type: string
+          format: uuid
+        penaltyCode:
+          type: string
+          examples:
+          - SAN-00031
+        amount:
+          $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+        method:
+          type: string
+          enum:
+          - institutionalBalance
+        paidAt:
+          $ref: '#/components/schemas/Date'
+    LateFee:
+      type: object
+      description: 'Tarifa de la multa (Backoffice): multa = baseAmount + dailyAmount × (días de atraso − graceDays), solo si el atraso
+        supera graceDays.'
+      required:
+      - baseAmount
+      - dailyAmount
+      - graceDays
+      - currency
+      properties:
+        baseAmount:
+          $ref: '#/components/schemas/Money'
+        dailyAmount:
+          $ref: '#/components/schemas/Money'
+        graceDays:
+          type: integer
+          examples:
+          - 7
+        currency:
+          type: string
+          enum:
+          - ARS
+    BookPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookWithStock'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    LoanPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LoanView'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    PenaltyPage:
+      type: object
+      required:
+      - items
+      - nextCursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PenaltyView'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+    ServiceTokenRequest:
+      type: object
+      required:
+      - clientId
+      - clientSecret
+      properties:
+        clientId:
+          type: string
+          examples:
+          - library-service
+        clientSecret:
+          type: string
+          format: password
+    ServiceTokenResponse:
+      type: object
+      required:
+      - accessToken
+      - expiresIn
+      - tokenType
+      properties:
+        accessToken:
+          type: string
+        expiresIn:
+          type: integer
+          examples:
+          - 900
+        tokenType:
+          type: string
+          const: Bearer
+    DebitRequest:
+      type: object
+      required:
+      - amount
+      - currency
+      - concept
+      - sourceModule
+      - externalReference
+      properties:
+        amount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        currency:
+          type: string
+          const: ARS
+        concept:
+          type: string
+          const: LIBRARY_FINE
+        sourceModule:
+          type: string
+          const: library
+        externalReference:
+          type: string
+          pattern: ^penalty/[0-9a-f-]{36}$
+          description: '`penalty/{penaltyId}`: referencia estable del hecho que se cobra.'
+        description:
+          type: string
+          examples:
+          - Multa de biblioteca SAN-00032
+        metadata:
+          type: object
+          properties:
+            penaltyId:
+              type: string
+              format: uuid
+            loanId:
+              type: string
+              format: uuid
+    WalletTransaction:
+      type: object
+      required:
+      - transactionId
+      - type
+      - status
+      - amount
+      - currency
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+          - REVERSAL
+        status:
+          type: string
+          examples:
+          - POSTED
+        concept:
+          type: string
+        amount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        currency:
+          type: string
+        balanceAfter:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        externalReference:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    EventEnvelope:
+      type: object
+      description: Envelope de eventos de UADEnet (contrato del CORE §9).
+      required:
+      - specVersion
+      - eventId
+      - eventType
+      - source
+      - occurredAt
+      - subject
+      - correlationId
+      - actor
+      - data
+      properties:
+        specVersion:
+          type: string
+          const: '1.0'
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+        source:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+        subject:
+          type: string
+          examples:
+          - user/u-ana
+        correlationId:
+          type: string
+          format: uuid
+        causationId:
+          type:
+          - string
+          - 'null'
+        actor:
+          type: object
+          required:
+          - type
+          - id
+          properties:
+            type:
+              type: string
+            id:
+              type: string
+        data:
+          type: object
+    PenaltyAppliedEvent:
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: library.penalty.applied.v1
+          source:
+            const: library
+          actor:
+            type: object
+            properties:
+              type:
+                const: service
+              id:
+                const: library-service
+          data:
+            type: object
+            required:
+            - userId
+            - loanId
+            - daysLate
+            - amount
+            - currency
+            properties:
+              userId:
+                type: string
+              loanId:
+                type: string
+                format: uuid
+              daysLate:
+                type: integer
+                minimum: 8
+              amount:
+                type: string
+                pattern: ^\d+\.\d{2}$
+                examples:
+                - '5500.00'
+              currency:
+                type: string
+                const: ARS
+    EventAccepted:
+      type: object
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: ACCEPTED
+    BackofficeSite:
+      type: object
+      required:
+      - siteId
+      - code
+      - name
+      - address
+      - city
+      - country
+      - timezone
+      - status
+      - locationCount
+      - updatedAt
+      properties:
+        siteId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          examples:
+          - MON
+        name:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        province:
+          type:
+          - string
+          - 'null'
+        country:
+          type: string
+        timezone:
+          type: string
+          examples:
+          - America/Argentina/Buenos_Aires
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+        locationCount:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+    BackofficeUser:
+      type: object
+      required:
+      - userId
+      - email
+      - firstName
+      - lastName
+      - documentId
+      - fileNumber
+      - roles
+      - status
+      - siteId
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+          format: email
+        firstName:
+          type: string
+        lastName:
+          type: string
+        documentId:
+          type: string
+          description: DNI
+        fileNumber:
+          type: string
+          description: 'Legajo: seis dígitos como texto (ej. `000123`). Se guarda y se busca como texto.'
+          examples:
+          - '000123'
+        roles:
+          type: array
+          items:
+            type: string
+            examples:
+            - STUDENT
+            - LIBRARIAN
+        status:
+          type: string
+          enum:
+          - INVITED
+          - ACTIVE
+          - SUSPENDED
+          - DISABLED
+        siteId:
+          type: string
+          format: uuid
+        careers:
+          type: array
+          items:
+            type: object
+          description: Carreras con su plan (careerId, planId y, opcionales, careerCode, careerName, planCode, planName). La Biblioteca
+            no las usa.
+        types:
+          type: array
+          items:
+            type: string
+          description: Una persona puede ser alumno y docente a la vez. No se usa.
+        profiles:
+          type: object
+          description: No se usa.
+    BackofficeRate:
+      type: object
+      required:
+      - rateId
+      - rateType
+      - amount
+      - currency
+      - effectiveFrom
+      - status
+      properties:
+        rateId:
+          type: string
+        rateType:
+          type: string
+          const: LIBRARY_LATE_FEE
+        component:
+          type: string
+          enum:
+          - BASE
+          - DAILY
+        siteId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: null = global
+        amount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        currency:
+          type: string
+        effectiveFrom:
+          type: string
+          format: date-time
+        effectiveTo:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        status:
+          type: string
+          enum:
+          - PROGRAMADA
+          - VIGENTE
+          - DEROGADA
+    RateChangedEvent:
+      type: object
+      required:
+      - rateType
+      - amount
+      - currency
+      - effectiveFrom
+      properties:
+        rateType:
+          type: string
+          description: La Biblioteca procesa solo LIBRARY_LATE_FEE; los demás se confirman e ignoran.
+        amount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        baseAmount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        dailyAmount:
+          type: string
+          pattern: ^\d+\.\d{2}$
+          examples:
+          - '5500.00'
+        currency:
+          type: string
+          const: ARS
+        effectiveFrom:
+          type: string
+          format: date-time
+          description: Rige desde ese día en hora de Buenos Aires.
+        siteId:
+          type:
+          - string
+          - 'null'
+          format: uuid
+          description: Ausente o null = todas las sedes.
+    LocationUpsertedEvent:
+      type: object
+      required:
+      - locationId
+      - siteId
+      - name
+      - capacity
+      - status
+      properties:
+        locationId:
+          type: string
+        siteId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        capacity:
+          type: integer
+          minimum: 0
+        status:
+          type: string

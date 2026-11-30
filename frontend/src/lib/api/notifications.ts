@@ -1,42 +1,41 @@
 import type { Notification } from "@/lib/domain/types";
-import { aNotificacion, type NotificationDto } from "./adaptadores";
-import { leerSesion, pedir } from "./http";
+import { aNotificacion, aPagina, type NotificationDto, type Pagina } from "./adaptadores";
+import type { components } from "./esquema";
+import { consulta, leerSesion, pedir } from "./http";
 
 /* ---------------------------------------------------------------
-   GET   /api/v1/library/notifications?filter=unread
+   GET   /api/v1/library/notifications?filter=unread   (paginado)
+   GET   /api/v1/library/notifications/unread-count
    POST  /api/v1/library/notifications/read-all
    PATCH /api/v1/library/notifications/{id}
    El backend filtra por el token.
    --------------------------------------------------------------- */
 
-export type FiltroNotificaciones =
-  | "todas"
-  | "sin_leer"
-  | "vencimientos"
-  | "sanciones";
+export type FiltroNotificaciones = "todas" | "sin_leer" | "vencimientos" | "sanciones";
 
-const FILTRO = {
-  todas: "all",
-  sin_leer: "unread",
-  vencimientos: "dueDates",
-  sanciones: "penalties",
-} as const;
+const FILTRO = { todas: "all", sin_leer: "unread", vencimientos: "dueDates", sanciones: "penalties" } as const;
 
 const propietario = () => leerSesion()?.usuario.id ?? "";
 
 export async function getNotifications(
   filtro: FiltroNotificaciones = "todas",
-): Promise<Notification[]> {
-  const lista = await pedir<NotificationDto[]>("GET", `/notifications?filter=${FILTRO[filtro]}`);
-  return lista.map((n) => aNotificacion(n, propietario()));
+  cursor?: string,
+  limite?: number,
+): Promise<Pagina<Notification>> {
+  const pagina = await pedir<components["schemas"]["NotificationPage"]>(
+    "GET",
+    `/notifications${consulta({ filter: FILTRO[filtro], cursor, limit: limite === undefined ? undefined : String(limite) })}`,
+  );
+  return aPagina(pagina, (n: NotificationDto) => aNotificacion(n, propietario()));
 }
 
+/** Cantidad sin leer, contada en el backend (no se baja la lista para contar). */
 export async function getUnreadCount(): Promise<number> {
-  return (await getNotifications("sin_leer")).length;
+  return (await pedir<{ count: number }>("GET", "/notifications/unread-count")).count;
 }
 
 export async function markAllRead(): Promise<void> {
-  await pedir<NotificationDto[]>("POST", "/notifications/read-all");
+  await pedir<void>("POST", "/notifications/read-all");
 }
 
 export async function markRead(id: string): Promise<void> {

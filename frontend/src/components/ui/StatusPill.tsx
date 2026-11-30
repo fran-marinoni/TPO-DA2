@@ -1,4 +1,4 @@
-import { ETIQUETA_ESTADO } from "@/lib/domain/rules";
+import { ETIQUETA_ESTADO } from "@/lib/formato";
 import type {
   EstadoEjemplar,
   EstadoPrestamo,
@@ -67,7 +67,6 @@ export function EstadoPrestamoPill({
 const EJEMPLAR: Record<EstadoEjemplar, { tono: TonoPill; etiqueta: string }> = {
   disponible: { tono: "verde", etiqueta: "Disponible" },
   prestado: { tono: "ambar", etiqueta: "Prestado" },
-  reservado: { tono: "azul", etiqueta: "Reservado" },
   mantenimiento: { tono: "gris", etiqueta: "En mantenimiento" },
   baja: { tono: "rojo", etiqueta: "Dado de baja" },
 };

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Cabecera, Contenido } from "@/components/shell/Cabecera";
 import { Boton, BotonLink } from "@/components/ui/Boton";
@@ -12,15 +11,11 @@ import { Mono, SinResultados } from "@/components/ui/Tabla";
 import { mensajeDeError } from "@/lib/api/errors";
 import { SinDatos } from "@/components/ui/SinDatos";
 import { getLoans, returnLoan } from "@/lib/api/loans";
-import { useApi } from "@/lib/api/useApi";
-import {
-  DIAS_PARA_SANCION,
-  enDias,
-  formatFecha,
-  formatMonto,
-  MONTO_MULTA,
-  nombreSede,
-} from "@/lib/domain/rules";
+import { useReglas } from "@/lib/referencias";
+import { useApi } from "@/lib/api/consultas";
+import { useBusqueda } from "@/lib/useBusqueda";
+import { enDias, formatFecha, formatMonto } from "@/lib/formato";
+import { nombreSede } from "@/lib/referencias";
 import type { LoanView, Penalty } from "@/lib/domain/types";
 
 /* ---------------------------------------------------------------
@@ -54,23 +49,21 @@ interface Registrada {
 }
 
 function Mostrador() {
-  const searchParams = useSearchParams();
-
   // El panel del bibliotecario linkea acá con ?q={id del préstamo}.
-  const [q, setQ] = useState(searchParams.get("q") ?? "");
+  const { texto: q, setTexto: setQ, consulta: texto } = useBusqueda();
   const [seleccionado, setSeleccionado] = useState<string | null>(null);
   const [registrada, setRegistrada] = useState<Registrada | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmando, setConfirmando] = useState(false);
 
-  const texto = q.trim();
 
   // Sin dato ingresado no se lista nada: es un mostrador, no un listado.
   const busqueda = useApi(
-    () => (texto ? getLoans({ q: texto, estado: "activos" }) : Promise.resolve([])),
-    [texto],
+    ["prestamos", { q: texto, estado: "activos", limite: 20 }],
+    () => getLoans({ q: texto, estado: "activos", limite: 20 }),
+    { activa: Boolean(texto) },
   );
-  const resultados = busqueda.datos ?? [];
+  const resultados = texto ? (busqueda.datos?.items ?? []) : [];
 
   const elegido = resultados.find((p) => p.id === seleccionado) ?? null;
 
@@ -163,7 +156,7 @@ function Mostrador() {
                               {prestamo.libro.titulo}
                             </span>
                             <span className="mt-0.5 block truncate text-xs text-tenue">
-                              {prestamo.estudiante.nombre} · {prestamo.id} ·{" "}
+                              {prestamo.estudiante.nombre} · {prestamo.codigo} ·{" "}
                               {nombreSede(prestamo.sede)}
                             </span>
                           </span>
@@ -220,7 +213,12 @@ function PanelConfirmacion({
   onCancelar: () => void;
 }) {
   const atraso = prestamo.diasAtraso;
-  const generaSancion = atraso >= DIAS_PARA_SANCION && !prestamo.sancion;
+  // Umbral y tarifa vigentes los informa el backend (la tarifa la define el Backoffice).
+  const reglas = useReglas();
+  const diasParaSancion = reglas?.diasParaSancion ?? 8;
+  const generaSancion = atraso >= diasParaSancion && !prestamo.sancion;
+  // El monto lo calcula el backend para este prestamo (tarifa de su sede y dias de atraso).
+  const multa = prestamo.multaPrevista;
 
   return (
     <Card>
@@ -228,7 +226,7 @@ function PanelConfirmacion({
 
       <Datos>
         <Dato label="Préstamo">
-          <Mono>{prestamo.id}</Mono>
+          <Mono>{prestamo.codigo}</Mono>
         </Dato>
         <Dato label="Estudiante">
           {prestamo.estudiante.nombre} · {prestamo.estudiante.legajo}
@@ -253,18 +251,18 @@ function PanelConfirmacion({
         ) : generaSancion ? (
           <Aviso tono="error">
             Devolución con {atraso} días de atraso. Al confirmar se genera una
-            sanción con una multa de {formatMonto(MONTO_MULTA)} sobre el saldo
+            sanción con una multa de {multa === null ? "la tarifa vigente" : formatMonto(multa)} sobre el saldo
             institucional del estudiante.
           </Aviso>
         ) : prestamo.sancion ? (
           <Aviso tono="alerta">
-            Este préstamo ya tiene la sanción {prestamo.sancion.id} aplicada. Al
+            Este préstamo ya tiene la sanción {prestamo.sancion.codigo} aplicada. Al
             confirmar se cierra el préstamo, pero la multa sigue su curso.
           </Aviso>
         ) : (
           <Aviso tono="alerta">
             Devolución con retraso de {enDias(atraso)}. Todavía no corresponde
-            sanción: se aplica a partir del día {DIAS_PARA_SANCION} de atraso.
+            sanción: se aplica a partir del día {diasParaSancion} de atraso.
           </Aviso>
         )}
       </div>
@@ -305,7 +303,7 @@ function ConfirmacionDevolucion({
           </p>
           <p className="mt-1 text-[13px] text-tenue">
             {prestamo.libro.titulo} vuelve al stock disponible de{" "}
-            {nombreSede(prestamo.sede)}. El préstamo {prestamo.id} quedó cerrado.
+            {nombreSede(prestamo.sede)}. El préstamo {prestamo.codigo} quedó cerrado.
           </p>
         </div>
         <Boton variante="texto" tamano="pill" onClick={onCerrar}>
@@ -315,11 +313,11 @@ function ConfirmacionDevolucion({
 
       {sancion && (
         <div className="mt-3.5">
-          <Aviso tono="error" titulo={`Se generó la sanción ${sancion.id}`}>
+          <Aviso tono="error" titulo={`Se generó la sanción ${sancion.codigo}`}>
             {enDias(sancion.diasAtraso)} de atraso · multa de{" "}
             {formatMonto(sancion.monto)}.{" "}
             <Link
-              href={`/admin/sanciones?q=${sancion.id}`}
+              href={`/admin/sanciones?q=${sancion.codigo}`}
               className="font-semibold underline"
             >
               Ver en sanciones

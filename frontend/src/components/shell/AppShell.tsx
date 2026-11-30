@@ -2,7 +2,10 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { User } from "@/lib/domain/types";
+import { SelectorSede } from "./Cabecera";
 import { BottomNav, Sidebar } from "./Sidebar";
+import { useSedes } from "@/lib/referencias";
+import { SinDatos } from "@/components/ui/SinDatos";
 
 /* ---------------------------------------------------------------
    Armazon de la aplicacion.
@@ -45,6 +48,10 @@ export function AppShell({
     };
   }, [drawerAbierto]);
 
+  // Las pantallas usan nombreSede() sin esperar: las sedes se cargan antes.
+  const { sedes, error } = useSedes();
+  if (!sedes) return <EsperandoSedes error={error} />;
+
   return (
     <ContextoDrawer.Provider value={{ abrir: () => setDrawerAbierto(true) }}>
       <div className="flex min-h-screen bg-fondo">
@@ -72,8 +79,12 @@ export function AppShell({
             role="dialog"
             aria-modal="true"
             aria-label="Menú"
-            className="relative w-[262px] max-w-[85vw]"
+            className="relative flex w-[262px] max-w-[85vw] flex-col"
           >
+            {/* En mobile la cabecera no tiene lugar para el selector de sede. */}
+            <div className="bg-institucional px-4 pb-1 pt-4 sm:hidden">
+              <SelectorSede className="block" />
+            </div>
             <Sidebar
               usuario={usuario}
               onNavegar={() => setDrawerAbierto(false)}
@@ -84,5 +95,15 @@ export function AppShell({
 
       <BottomNav usuario={usuario} />
     </ContextoDrawer.Provider>
+  );
+}
+
+function EsperandoSedes({ error }: { error: string | null }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-fondo p-6">
+      <div className="w-full max-w-md">
+        <SinDatos error={error} />
+      </div>
+    </div>
   );
 }
