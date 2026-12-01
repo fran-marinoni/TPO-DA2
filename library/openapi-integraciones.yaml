@@ -1262,8 +1262,8 @@ paths:
     servers:
     - url: http://127.0.0.1:4002
       description: Backoffice simulado (local)
-    - url: https://backend-production-e464.up.railway.app
-      description: Backoffice real (Railway)
+    - url: https://backend-integracion-41b2dbda.up.railway.app
+      description: Backoffice real (Railway, rutas internas con el CORE real)
     get:
       tags:
       - Backoffice · lo que llama la Biblioteca
@@ -1344,8 +1344,8 @@ paths:
     servers:
     - url: http://127.0.0.1:4002
       description: Backoffice simulado (local)
-    - url: https://backend-production-e464.up.railway.app
-      description: Backoffice real (Railway)
+    - url: https://backend-integracion-41b2dbda.up.railway.app
+      description: Backoffice real (Railway, rutas internas con el CORE real)
     parameters:
     - name: userId
       in: path
@@ -1394,8 +1394,8 @@ paths:
     servers:
     - url: http://127.0.0.1:4002
       description: Backoffice simulado (local)
-    - url: https://backend-production-e464.up.railway.app
-      description: Backoffice real (Railway)
+    - url: https://backend-integracion-41b2dbda.up.railway.app
+      description: Backoffice real (Railway, rutas internas con el CORE real)
     get:
       tags:
       - Backoffice · lo que llama la Biblioteca

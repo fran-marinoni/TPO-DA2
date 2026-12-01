@@ -29,7 +29,15 @@ Los usuarios de prueba (ADMIN, STUDENT y TEACHER) los pasó el CORE por privado 
 
 ### Backoffice
 
-Base: `https://backend-production-e464.up.railway.app` (Railway, desplegado el 02/11/2026).
+**Actualización (19/11/2026, aviso de G8):** las rutas internas conectadas al CORE real están en
+`https://backend-integracion-41b2dbda.up.railway.app/internal/v1/...` (mismo contrato `openapi-internas.yaml` y mismos ids de sedes y espacios).
+Permisos: `backoffice:read` para sedes, espacios y tarifas; `backoffice:people:read` para la ficha de personas.
+La Biblioteca integrada ya usa esta URL (`BACKOFFICE_SERVICE_URL`): sedes y multa sincronizan bien.
+La URL anterior sigue andando sólo con tokens del CORE simulado, hasta la entrega.
+
+Lo que sigue es la prueba del 06/11 contra la URL anterior.
+
+Base anterior: `https://backend-production-e464.up.railway.app` (Railway, desplegado el 02/11/2026).
 
 | Endpoint | Sin token | Interpretación |
 |---|---|---|

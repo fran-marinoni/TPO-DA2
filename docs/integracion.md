@@ -60,7 +60,7 @@ En los dos casos se acepta el envelope del CORE (`{eventId, eventType, data}`) y
 
 - **Autenticación:** se usa el mismo token de servicio que emite el CORE para `library-service`. Sedes y multa piden `backoffice:read`; la ficha de la persona pide `backoffice:people:read`, porque tiene datos personales (card #78 de G8, confirmado por el CORE el 18/11). El Backoffice permite 120 pedidos por minuto por módulo; la caché de 5 minutos de las personas evita llegar al límite.
 - **Legajo:** el del Backoffice tiene seis dígitos (`000123`). Se guarda y se busca como texto.
-- **URL:** la toma de `BACKOFFICE_SERVICE_URL`. Hoy apunta al Backoffice simulado (`backoffice/`, `npm run dev -w @uadenet/backoffice`). El real está en `https://backend-production-e464.up.railway.app`.
+- **URL:** la toma de `BACKOFFICE_SERVICE_URL`. Hoy apunta al Backoffice simulado (`backoffice/`, `npm run dev -w @uadenet/backoffice`). El real, conectado al CORE real, está en `https://backend-integracion-41b2dbda.up.railway.app` (mismo contrato y mismos ids de sedes y espacios; la URL anterior, `https://backend-production-e464.up.railway.app`, sólo acepta tokens del CORE simulado hasta la entrega).
 - **Búsqueda por nombre, DNI o legajo:** el Backoffice no tiene una búsqueda interna. La Biblioteca busca entre las personas que tienen préstamos, que son las únicas que pueden aparecer en el mostrador.
 
 ## API de la Biblioteca (`/api/v1/library/*`)
