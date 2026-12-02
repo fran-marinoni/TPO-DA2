@@ -114,10 +114,29 @@ describe("GET /me", () => {
 });
 
 describe("Gateway simulado (X-Gateway-Key) y headers sueltos", () => {
-  test("con la clave, roles en minúscula o mayúscula", async () => {
+  let simulado: Server;
+  let urlSimulado = "";
+  before(async () => {
+    const log = crearLogger();
+    log.level = "silent";
+    // Sin JWKS: el modo simulado (local/demo).
+    simulado = crearApp({ repo: crearRepositorioEnMemoria(HOY), core: new CoreFalso(), archivos: almacenEnMemoria(), gatewayKey: CLAVE, hoy: () => HOY, log }).listen(0, "127.0.0.1");
+    await new Promise((r) => simulado.once("listening", r));
+    urlSimulado = `http://127.0.0.1:${(simulado.address() as AddressInfo).port}`;
+  });
+  after(() => { simulado.close(); });
+
+  test("sin JWKS, con la clave entra; roles en minúscula o mayúscula", async () => {
     for (const roles of ["student", "STUDENT"]) {
-      assert.equal((await get("/api/v1/library/books", { "x-gateway-key": CLAVE, "x-user-id": "u-ana", "x-user-roles": roles })).status, 200);
+      const r = await fetch(urlSimulado + "/api/v1/library/books", { headers: { "x-gateway-key": CLAVE, "x-user-id": "u-ana", "x-user-roles": roles } });
+      assert.equal(r.status, 200);
     }
+  });
+
+  test("con JWKS configurado, la clave del simulado no alcanza: sin JWT → 401 (W-24)", async () => {
+    const r = await get("/api/v1/library/books", { "x-gateway-key": CLAVE, "x-user-id": "u-x", "x-user-roles": "librarian" });
+    assert.equal(r.status, 401);
+    assert.equal(((await r.json()) as { code: string }).code, "GATEWAY_REQUIRED");
   });
 
   test("headers de identidad sin clave ni token → 401 GATEWAY_REQUIRED", async () => {
@@ -169,7 +188,14 @@ describe("firma del Gateway real (X-Core-Signature)", () => {
     }
   });
 
-  test("la clave del Gateway simulado sigue funcionando sin firma", async () => {
-    assert.equal((await fetch(url + "/api/v1/library/books", { headers: { "x-gateway-key": CLAVE, "x-user-id": "u-ana", "x-user-roles": "student" } })).status, 200);
+  test("la clave del Gateway simulado no reemplaza al JWT firmado → 401 (W-24)", async () => {
+    assert.equal((await fetch(url + "/api/v1/library/books", { headers: { "x-gateway-key": CLAVE, "x-user-id": "u-ana", "x-user-roles": "librarian" } })).status, 401);
+  });
+});
+
+describe("VerificadorJwt sin emisor o audiencia (W-52)", () => {
+  test("no se puede crear: el arranque falla en vez de aceptar cualquier emisor", () => {
+    assert.throws(() => new VerificadorJwt({ jwksUrl: "http://x/jwks", issuer: "", audience: "uadenet" }), /issuer/);
+    assert.throws(() => new VerificadorJwt({ jwksUrl: "http://x/jwks", issuer: ISS, audience: "" }), /audience/);
   });
 });

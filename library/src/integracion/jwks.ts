@@ -11,10 +11,10 @@ export class TokenInvalido extends Error {}
 
 export interface OpcionesJwt {
   jwksUrl: string;
-  /** `iss` esperado (la URL del CORE). Vacío = no se controla. */
-  issuer?: string;
-  /** `aud` esperado. Por contrato, "uadenet". */
-  audience?: string;
+  /** `iss` esperado (la URL del CORE). Obligatorio. */
+  issuer: string;
+  /** `aud` esperado. Por contrato, "uadenet". Obligatorio. */
+  audience: string;
   /** Tolerancia de reloj en segundos. */
   margenSeg?: number;
   timeoutMs?: number;
@@ -39,7 +39,10 @@ export class VerificadorJwt {
   private ultimoRefresco = 0;
   private refrescando?: Promise<void>;
 
-  constructor(private o: OpcionesJwt) {}
+  constructor(private o: OpcionesJwt) {
+    // Sin emisor o audiencia esperados, cualquier JWT firmado con una clave del JWKS entraría (W-52).
+    if (!o.issuer || !o.audience) throw new Error("VerificadorJwt necesita issuer (JWT_ISSUER) y audience (JWT_AUDIENCE).");
+  }
 
   private async refrescar(): Promise<void> {
     this.refrescando ??= (async () => {
@@ -92,9 +95,9 @@ export class VerificadorJwt {
     const margen = this.o.margenSeg ?? 30;
     if (typeof claims.exp !== "number" || claims.exp + margen < ahora) throw new TokenInvalido("El token venció.");
     if (typeof claims.nbf === "number" && claims.nbf - margen > ahora) throw new TokenInvalido("El token todavía no es válido.");
-    if (this.o.issuer && claims.iss !== this.o.issuer) throw new TokenInvalido("El token no lo emitió el CORE esperado.");
+    if (claims.iss !== this.o.issuer) throw new TokenInvalido("El token no lo emitió el CORE esperado.");
     const auds = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (this.o.audience && !auds.includes(this.o.audience)) throw new TokenInvalido("El token no es para UADEnet.");
+    if (!auds.includes(this.o.audience)) throw new TokenInvalido("El token no es para UADEnet.");
     if (typeof claims.sub !== "string" || !claims.sub) throw new TokenInvalido("El token no trae sub.");
     return claims;
   }

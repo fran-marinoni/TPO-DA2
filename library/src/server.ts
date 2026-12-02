@@ -27,6 +27,13 @@ const jwksUrl = env("JWT_JWKS_URL");
 const verificadorJwt = jwksUrl
   ? new VerificadorJwt({ jwksUrl, issuer: env("JWT_ISSUER"), audience: env("JWT_AUDIENCE", "uadenet") })
   : undefined;
+// Con el Gateway real (JWKS) se exige controlar el emisor y la firma del Gateway: sin eso el arranque falla (W-52).
+if (verificadorJwt && (!env("JWT_ISSUER") || !env("GATEWAY_SIGNATURE_SECRET"))) {
+  log.fatal("Con JWT_JWKS_URL también hacen falta JWT_ISSUER y GATEWAY_SIGNATURE_SECRET.");
+  process.exit(1);
+}
+// Con el Gateway real, el modo simulado (X-Gateway-Key + X-User-*) queda apagado (W-24).
+if (verificadorJwt && gatewayKey) log.warn("GATEWAY_KEY se ignora: con JWT_JWKS_URL solo se acepta el Gateway real del CORE.");
 if ((!gatewayKey && !verificadorJwt) || !databaseUrl || !clientId || !clientSecret) {
   log.fatal("Faltan GATEWAY_KEY (o JWT_JWKS_URL), DATABASE_URL, CORE_CLIENT_ID o CORE_CLIENT_SECRET. Copiá library/.env.example a library/.env.");
   process.exit(1);
@@ -84,7 +91,7 @@ const secretoGateway = env("GATEWAY_SIGNATURE_SECRET");
 const firmaGateway = secretoGateway ? { secreto: secretoGateway, prefijo: env("GATEWAY_PATH_PREFIX", "") } : undefined;
 const webhookSecretos = env("WEBHOOK_SECRETS").split(",").map((x) => x.trim()).filter(Boolean);
 const app = crearApp({ repo, core, archivos, gatewayKey, verificadorJwt, webhookSecretos, firmaGateway, log, estadoMensajeria: consumidor?.estado });
-if (verificadorJwt) log.info({ jwksUrl, issuer: env("JWT_ISSUER") || "(sin controlar)" }, "se aceptan JWT del CORE real (JWKS)");
+if (verificadorJwt) log.info({ jwksUrl, issuer: env("JWT_ISSUER") }, "se aceptan JWT del CORE real (JWKS)");
 
 /**
  * Deteccion de atrasos. El lock de la base hace que, con varias instancias,
@@ -92,7 +99,7 @@ if (verificadorJwt) log.info({ jwksUrl, issuer: env("JWT_ISSUER") || "(sin contr
  * se saltea en vez de solaparse.
  */
 async function jobAtrasos(): Promise<void> {
-  const correlationId = `job-${randomUUID()}`;
+  const correlationId = randomUUID();
   try {
     const ctx = { repo, core, hoy: hoyReal(), correlationId };
     const r = await repo.conLock("biblioteca_job_atrasos", async () => ({

@@ -173,13 +173,13 @@ Todo se configura en `library/.env` (los nombres están en `library/.env.example
 | Variable | Para qué |
 |---|---|
 | `CORE_URL`, `CORE_CLIENT_ID`, `CORE_CLIENT_SECRET` | URL del CORE y credenciales del cliente de servicio `library-service` (las entrega el CORE) |
-| `JWT_JWKS_URL`, `JWT_ISSUER`, `JWT_AUDIENCE` | Validar el JWT del CORE con sus claves públicas (RS256) |
-| `GATEWAY_SIGNATURE_SECRET`, `GATEWAY_PATH_PREFIX` | Verificar la firma `X-Core-Signature` del Gateway |
+| `JWT_JWKS_URL`, `JWT_ISSUER`, `JWT_AUDIENCE` | Validar el JWT del CORE con sus claves públicas (RS256). Con `JWT_JWKS_URL` se apaga el Gateway simulado (`GATEWAY_KEY` se ignora) |
+| `GATEWAY_SIGNATURE_SECRET`, `GATEWAY_PATH_PREFIX` | Verificar la firma `X-Core-Signature` del Gateway. Con `JWT_JWKS_URL`, `JWT_ISSUER` y `GATEWAY_SIGNATURE_SECRET` son obligatorias: sin ellas la Biblioteca no arranca |
 | `BACKOFFICE_SERVICE_URL` | URL del Backoffice (sedes, personas, tarifa de la multa) |
 | `WEBHOOK_SECRETS`, `WEBHOOK_CALLBACK_URL` | Recibir eventos por webhook. Las suscripciones se crean con `npm run suscribir:eventos -w @uadenet/library -- --crear` |
 | `RABBITMQ_URL`, `RABBITMQ_COLA`, `RABBITMQ_DECLARAR_TOPOLOGIA` | Alternativa al webhook: cola asignada por el CORE (con el bus real, `RABBITMQ_DECLARAR_TOPOLOGIA=false`) |
 
-En el frontend, `NEXT_PUBLIC_CORE_URL` apunta al CORE (login, Gateway y billetera). `npm run probar:core -w @uadenet/library` verifica el token de servicio y los permisos contra el CORE configurado, sin escribir nada. El estado de la integración con los módulos reales está en [`docs/estado-integracion.md`](docs/estado-integracion.md).
+En el frontend, `NEXT_PUBLIC_CORE_URL` apunta al CORE (login, Gateway y billetera). `npm run probar:core -w @uadenet/library` verifica el token de servicio y los permisos contra el CORE de `CORE_URL`, sin escribir nada. Las herramientas de línea de comandos usan solo `CORE_URL`; para apuntarlas a otro CORE, pasala explícita (`CORE_URL=https://... npm run probar:core -w @uadenet/library`). El estado de la integración con los módulos reales está en [`docs/estado-integracion.md`](docs/estado-integracion.md).
 
 **Nunca subir los `.env`**: están en `.gitignore`. Los `.env.example` solo traen valores de desarrollo.
 

@@ -6,19 +6,20 @@
  *
  * Uso: npm run suscribir:eventos -w @uadenet/library            (lista las suscripciones)
  *      npm run suscribir:eventos -w @uadenet/library -- --crear (crea las que falten)
- * Usa CORE_REAL_URL (o CORE_URL) con CORE_CLIENT_ID / CORE_CLIENT_SECRET.
+ * Usa CORE_URL con CORE_CLIENT_ID / CORE_CLIENT_SECRET.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { LOCATION_KEY, RATE_KEY } from "../integracion/backoffice.js";
 import { ClienteServicio } from "../integracion/servicio.js";
 
-const url = process.env.CORE_REAL_URL || process.env.CORE_URL;
+// Solo CORE_URL (W-36): el CORE al que apunta este .env, nunca uno de prod por defecto.
+const url = process.env.CORE_URL;
 const clientId = process.env.CORE_CLIENT_ID;
 const clientSecret = process.env.CORE_CLIENT_SECRET;
 const callbackUrl = process.env.WEBHOOK_CALLBACK_URL || "https://asignia.app/uade-net/biblioteca-api/internal/v1/eventos";
 if (!url || !clientId || !clientSecret) {
-  console.error("Faltan CORE_REAL_URL (o CORE_URL), CORE_CLIENT_ID o CORE_CLIENT_SECRET en library/.env");
+  console.error("Faltan CORE_URL, CORE_CLIENT_ID o CORE_CLIENT_SECRET en library/.env");
   process.exit(1);
 }
 const cliente = new ClienteServicio({ tokenUrl: url, clientId, clientSecret, timeoutMs: 15000 });

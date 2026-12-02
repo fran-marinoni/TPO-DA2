@@ -4,14 +4,9 @@ import type { Penalty } from "../dominio/tipos.js";
 import { CoreNoDisponible, EventoRechazado, type EventoUadenet } from "../integracion/core.js";
 import type { Contexto } from "./comun.js";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { correlacionUuid } from "../integracion/correlacion.js";
 
-/** El contrato pide correlationId UUID; los de jobs ("job-<uuid>") o del gateway se normalizan. */
-export function correlacionUuid(id: string): string {
-  if (UUID.test(id)) return id;
-  const interno = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(id)?.[0];
-  return interno ?? randomUUID();
-}
+export { correlacionUuid };
 
 /** library.penalty.applied.v1 con el envelope del contrato (§9 y §11). */
 export function eventoSancion(s: Penalty, correlationId: string): EventoUadenet {

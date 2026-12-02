@@ -12,17 +12,18 @@
  * eventId). Necesita las credenciales del usuario de prueba en
  * PRUEBA_EMAIL y PRUEBA_PASSWORD (no se guardan en ningun lado).
  *
- * Variables: CORE_REAL_URL, CORE_CLIENT_ID, CORE_CLIENT_SECRET (library/.env).
+ * Variables: CORE_URL, CORE_CLIENT_ID, CORE_CLIENT_SECRET (library/.env).
  */
 import { randomUUID } from "node:crypto";
 import { CoreHttp, type EventoUadenet } from "../integracion/core.js";
 import { ClienteServicio } from "../integracion/servicio.js";
 
-const url = process.env.CORE_REAL_URL;
+// Solo CORE_URL (W-36): el CORE al que apunta este .env, nunca uno de prod por defecto.
+const url = process.env.CORE_URL;
 const clientId = process.env.CORE_CLIENT_ID;
 const clientSecret = process.env.CORE_CLIENT_SECRET;
 if (!url || !clientId || !clientSecret) {
-  console.error("Faltan CORE_REAL_URL, CORE_CLIENT_ID o CORE_CLIENT_SECRET en library/.env.");
+  console.error("Faltan CORE_URL, CORE_CLIENT_ID o CORE_CLIENT_SECRET en library/.env.");
   process.exit(1);
 }
 const escribir = process.argv.includes("--escribir");

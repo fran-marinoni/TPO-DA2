@@ -24,8 +24,9 @@ npm test -w @uadenet/library
 | `CORE_URL` | http://127.0.0.1:4000 | URL del CORE |
 | `CORE_CLIENT_ID` / `CORE_CLIENT_SECRET` | (obligatorias) | credenciales del token de servicio del CORE (`library-service`) |
 | `BACKOFFICE_SERVICE_URL` | `http://127.0.0.1:4002` | backend del Backoffice: sedes, personas y multa vigente |
-| `CORE_REAL_URL` | - | CORE real, solo para `npm run probar:core` |
-| `GATEWAY_KEY` | (obligatoria) | `X-Gateway-Key` esperada del Gateway |
+| `GATEWAY_KEY` | - | `X-Gateway-Key` del Gateway simulado (local/demo). Se ignora si hay `JWT_JWKS_URL` |
+| `JWT_JWKS_URL` | - | JWKS del CORE real: activa el Gateway real y apaga el simulado |
+| `JWT_ISSUER` / `GATEWAY_SIGNATURE_SECRET` | (obligatorias con `JWT_JWKS_URL`) | emisor esperado del JWT y secreto de la firma `X-Core-Signature`; sin ellas no arranca |
 | `DATABASE_URL` | (obligatoria) | conexión a MariaDB (`mariadb://usuario:clave@host:3306/base`) |
 | `RABBITMQ_URL` | amqp://guest:guest@127.0.0.1:5672 | broker para los eventos del Backoffice |
 | `PORTADAS_DIR` | ./archivos/portadas | dónde se guardan las portadas subidas (datos de usuario: fuera de git, con backup) |

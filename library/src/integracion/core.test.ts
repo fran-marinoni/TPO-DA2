@@ -68,14 +68,15 @@ const evento: EventoUadenet = {
 
 describe("CoreHttp (contrato del CORE real)", () => {
   test("debitar: Bearer de servicio, Idempotency-Key = sanción y body del contrato", async () => {
-    const r = await core.debitar("u-ana", 2500, "pen-1", "corr-1", { loanId: "l-1", codigo: "SAN-00031" });
+    const r = await core.debitar("u-ana", 2500, "pen-1", "job-6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b", { loanId: "l-1", codigo: "SAN-00031" });
     assert.deepEqual(r, { transaccion: "tx-1" });
     const ult = recibido.at(-1)!;
     assert.equal(ult.ruta, "/internal/v1/wallets/u-ana/debits");
     assert.equal(ult.headers.authorization, `Bearer ${tokenVigente}`);
     assert.equal(ult.headers["idempotency-key"], "pen-1");
     assert.equal(ult.headers["x-service-name"], "library-service");
-    assert.equal(ult.headers["x-correlation-id"], "corr-1");
+    // I-11: el CORE copia este header al correlationId de su evento de billetera, que tiene que ser UUID.
+    assert.equal(ult.headers["x-correlation-id"], "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b");
     assert.equal(ult.headers["x-service-key"], undefined);
     assert.deepEqual(ult.body, {
       amount: "2500.00", currency: "ARS", concept: "LIBRARY_FINE", sourceModule: "library", externalReference: "penalty/pen-1",

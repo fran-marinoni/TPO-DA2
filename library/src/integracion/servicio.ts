@@ -4,6 +4,8 @@
  * pedido vuelve 401, se descarta y se pide uno nuevo una sola vez.
  */
 
+import { correlacionUuid } from "./correlacion.js";
+
 export class CoreNoDisponible extends Error {}
 
 export interface OpcionesServicio {
@@ -62,7 +64,8 @@ export class ClienteServicio {
       const headers: Record<string, string> = {
         authorization: `Bearer ${await this.tokenVigente()}`,
         "x-service-name": this.o.clientId,
-        "x-correlation-id": opciones.correlationId,
+        // UUID siempre (I-11): el CORE lo copia al correlationId de sus eventos y M7 exige UUID.
+        "x-correlation-id": correlacionUuid(opciones.correlationId),
         ...(opciones.body !== undefined ? { "content-type": "application/json" } : {}),
         ...opciones.headers,
       };

@@ -72,8 +72,9 @@ export function firmaGatewayValida(req: Parameters<RequestHandler>[0], sub: stri
 export const autenticacion = (clave: string, verificador?: VerificadorJwt, firma?: FirmaGateway): RequestHandler => {
   if (!clave && !verificador) throw new Error("Falta GATEWAY_KEY o JWT_JWKS_URL: la Biblioteca no arranca sin forma de autenticar.");
   const esperada = Buffer.from(clave ?? "");
+  // Con el Gateway real (JWKS) el modo simulado queda apagado: X-Gateway-Key + X-User-* no alcanzan (W-24).
   const claveOk = (req: Parameters<RequestHandler>[0]) => {
-    if (!clave) return false;
+    if (!clave || verificador) return false;
     const recibida = Buffer.from(req.header("x-gateway-key") ?? "");
     return recibida.length === esperada.length && timingSafeEqual(recibida, esperada);
   };
